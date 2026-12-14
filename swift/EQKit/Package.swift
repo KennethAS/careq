@@ -9,11 +9,9 @@ let package = Package(
     products: [
         .library(name: "EQCore", targets: ["EQCore"]),
         .library(name: "RoomEQ", targets: ["RoomEQ"]),
-        .executable(name: "eq-cli", targets: ["eq-cli"]),
     ],
     targets: [
         .target(name: "EQCore"),                                   // måling, analyse, tilpasning, bilprofiler
         .target(name: "RoomEQ", dependencies: ["EQCore"]),         // stue: plassering, romskanning, stueprofiler
-        .executableTarget(name: "eq-cli", dependencies: ["EQCore", "RoomEQ"]),
     ]
 )

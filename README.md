@@ -28,7 +28,7 @@ i hovedsak en egen profil pluss plasseringsverktøyene.
 | `python/roomeq.py` | **RoomEQ** (CLI): stueprofil + `compare`, `room`, `scan` i tillegg. |
 | `python/roomscan.py` | Analyse av romskanning (JSON fra appen). Brukes av `roomeq.py scan`. |
 | `python/test_*.py` | Simuleringstester: bil (`test_sim`), stue (`test_room`), romskanning (`test_roomscan`). |
-| `swift/EQKit` | Swift-pakke: `EQCore` (kjerne + bilprofiler), `RoomEQ` (stue), `eq-cli`. Kun Foundation – bygger på iOS og Linux. |
+| `swift/EQKit` | Swift-pakke for appen: `EQCore` (kjerne + bilprofiler) og `RoomEQ` (stue). Kun Foundation. Kommandolinjeverktøyene er i Python. |
 | `ios/` | SwiftUI-app for iPhone/iPad. Bilene først; stua under «Eksperimentelt». |
 | `tools/` | Opptaksskript (Linux), sikkerhetssjekk, generering av Swift Playgrounds-versjon. |
 | `docs/simulering.png` | Før/etter i simulert bil. |
