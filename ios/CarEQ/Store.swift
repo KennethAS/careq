@@ -73,10 +73,19 @@ final class Store: ObservableObject {
     private var sessionURL: URL { Self.docs.appendingPathComponent("\(carKey).json") }
 
     func load() {
-        if let d = try? Data(contentsOf: sessionURL), let s = try? JSONDecoder().decode(CarSession.self, from: d) {
+        let builtIn = Self.allProfiles.first { $0.key == carKey }
+        if let d = try? Data(contentsOf: sessionURL), var s = try? JSONDecoder().decode(CarSession.self, from: d) {
+            // Lagret økt fra en eldre profil (f.eks. Tesla med 5 bånd): bytt til gjeldende profil.
+            // Båndmålingene hører til de gamle båndene og forkastes; referanse og posisjoner beholdes.
+            if let p = builtIn, !s.profile.sameBands(as: p) {
+                s.profile = p
+                s.bandValueUsed = []
+                s.verification = []
+                message = "\(p.title) er oppdatert (nye bånd/områder). Mål båndene på nytt."
+            }
             session = s
         } else {
-            let p = Self.allProfiles.first { $0.key == carKey } ?? EQProfile.cars[0]
+            let p = builtIn ?? EQProfile.cars[0]
             session = CarSession(profile: p)
             session.bassBoost = p.bassDefault
             session.tilt = p.tiltDefault
@@ -135,7 +144,7 @@ final class Store: ObservableObject {
             case .reference: session.reference = db
             case .band(let k):
                 guard let ref = session.reference else { message = "Mål referansen først."; return }
-                let v = session.profile.vmax
+                let v = session.profile.range(session.profile.bands[k]).max   // hvert bånd måles på sin maks
                 let diff = zip(Analysis.smooth(db, fraction: 6), Analysis.smooth(ref, fraction: 6)).map { $0 - $1 }
                 let steps = v / session.profile.step
                 session.profile.bands[k].measuredShapePerStep = diff.map { $0 / steps }
@@ -190,7 +199,7 @@ final class Store: ObservableObject {
         guard let m = measured else { return nil }
         let p = session.profile
         return Fitter.fit(measured: m, target: target, shapes: p.bands.map(p.shape),
-                          vmin: p.vmin, vmax: p.vmax, step: p.step, lo: p.fitLo)
+                          vmin: p.vmin, vmax: p.vmax, step: p.step, lo: p.fitLo, limits: p.limits)
     }
 
     /// Oppsett sortert fra best til dårligst.

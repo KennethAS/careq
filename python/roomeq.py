@@ -54,7 +54,8 @@ def placement_score(positions: list[np.ndarray], profile: EQProfile,
     avg6 = smooth_db(power_average(positions), 6)
     avg3 = smooth_db(power_average(positions), 3)
     shapes = [band_shape(profile, b) for b in profile.bands]
-    res = fit_eq(avg3, target, shapes, profile.vmin, profile.vmax, profile.step, lo=lo)
+    res = fit_eq(avg3, target, shapes, profile.vmin, profile.vmax, profile.step, lo=lo,
+                 limits=profile.limits())
     eq = res["steps"] @ np.array(shapes) if shapes else 0 * FREQS
     sel = (FREQS >= lo) & (FREQS <= hi)
     r = (avg6 + eq - target)[sel]

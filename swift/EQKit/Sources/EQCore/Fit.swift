@@ -66,11 +66,15 @@ public struct Band: Codable, Identifiable, Hashable {
     public var guessQ: Double
     /// dB per glidebryter-trinn, målt i bilen/rommet. nil = bruk gjetning.
     public var measuredShapePerStep: [Double]?
+    /// Eget glidebryterområde for dette båndet. nil = profilens område.
+    public var vmin: Double?
+    public var vmax: Double?
 
     public init(name: String, guessKind: Biquad.Kind, guessF0: Double, guessQ: Double,
-                measuredShapePerStep: [Double]? = nil) {
+                measuredShapePerStep: [Double]? = nil, vmin: Double? = nil, vmax: Double? = nil) {
         self.name = name; self.guessKind = guessKind; self.guessF0 = guessF0; self.guessQ = guessQ
         self.measuredShapePerStep = measuredShapePerStep
+        self.vmin = vmin; self.vmax = vmax
     }
 }
 
@@ -94,10 +98,13 @@ public struct EQProfile: Codable, Identifiable, Hashable {
     }
 
     /// Bilprofiler (CarEQ). Stueprofiler ligger i RoomEQ (EQProfile.rooms).
-    /// NB: glidebryterområdene er antatt og må kontrolleres i bilen.
+    /// NB: e-Golf-området er antatt og må kontrolleres i bilen.
     public static let cars: [EQProfile] = [
-        EQProfile(key: "tesla-premium", title: "Tesla Model Y (premium)", vmin: -6, vmax: 6, step: 0.5, bands: [
-            Band(name: "Bass", guessKind: .lowshelf, guessF0: 80, guessQ: 0.7),
+        // Tesla: 6 bånd (sjekket i bilen 14.12.2026). SUB −5,5…+6 (under −5,5 er «Demp», brukes aldri),
+        // resten −8…+8. Trinn 0,5 er antatt. Båndformene er gjetninger til de er målt.
+        EQProfile(key: "tesla-premium", title: "Tesla Model Y (premium)", vmin: -8, vmax: 8, step: 0.5, bands: [
+            Band(name: "Sub", guessKind: .lowshelf, guessF0: 50, guessQ: 0.7, vmin: -5.5, vmax: 6),
+            Band(name: "Bass", guessKind: .lowshelf, guessF0: 100, guessQ: 0.7),
             Band(name: "Lav mellomtone", guessKind: .peak, guessF0: 250, guessQ: 0.9),
             Band(name: "Mellomtone", guessKind: .peak, guessF0: 1000, guessQ: 0.9),
             Band(name: "Høy mellomtone", guessKind: .peak, guessF0: 3500, guessQ: 0.9),
@@ -113,6 +120,20 @@ public struct EQProfile: Codable, Identifiable, Hashable {
     public func shape(_ b: Band) -> [Double] {
         b.measuredShapePerStep ?? Biquad.db(b.guessKind, f0: b.guessF0, gain: step, q: b.guessQ)
     }
+
+    /// Glidebryterområdet for ett bånd: eget område hvis satt, ellers profilens.
+    public func range(_ b: Band) -> (min: Double, max: Double) { (b.vmin ?? vmin, b.vmax ?? vmax) }
+
+    public var limits: [(min: Double, max: Double)] { bands.map(range) }
+
+    /// Samme område for alle bånd (overstyrer egne områder per bånd).
+    public mutating func setRange(vmin: Double, vmax: Double, step: Double) {
+        self.vmin = vmin; self.vmax = vmax; self.step = step
+        for i in bands.indices { bands[i].vmin = nil; bands[i].vmax = nil }
+    }
+
+    /// Samme bånd (navn og rekkefølge) som en annen profil – brukes for å oppdage utdaterte lagrede økter.
+    public func sameBands(as other: EQProfile) -> Bool { bands.map(\.name) == other.bands.map(\.name) }
 
     public var allBandsMeasured: Bool { bands.allSatisfy { $0.measuredShapePerStep != nil } }
 }
@@ -142,12 +163,16 @@ public struct FitResult: Codable, Hashable {
 public enum Fitter {
     public static func fit(measured: [Double], target: [Double], shapes: [[Double]],
                            vmin: Double, vmax: Double, step: Double,
-                           lo: Double = EQConst.fitLo, hi: Double = EQConst.fitHi) -> FitResult {
+                           lo: Double = EQConst.fitLo, hi: Double = EQConst.fitHi,
+                           limits: [(min: Double, max: Double)]? = nil) -> FitResult {
         let idx = EQConst.freqs.indices.filter { EQConst.freqs[$0] >= lo && EQConst.freqs[$0] <= hi }
         let m = idx.map { measured[$0] }, t = idx.map { target[$0] }
         let S = shapes.map { s in idx.map { s[$0] } }
         let nk = shapes.count, np = idx.count
-        let smin = (vmin / step).rounded(), smax = (vmax / step).rounded()
+        // Område per bånd (limits), ellers vmin/vmax for alle
+        let lim = limits ?? Array(repeating: (min: vmin, max: vmax), count: nk)
+        precondition(lim.count == nk, "limits må ha ett område per bånd")
+        let smin = lim.map { ($0.min / step).rounded() }, smax = lim.map { ($0.max / step).rounded() }
 
         func residual(_ g: [Double]) -> [Double] {
             var r = (0..<np).map { m[$0] - t[$0] }
@@ -162,7 +187,7 @@ public enum Fitter {
         }
 
         // Kontinuerlig koordinatsøk med klemming
-        var g = [Double](repeating: 0, count: nk)
+        var g = (0..<nk).map { min(max(0, smin[$0]), smax[$0]) }
         let Sc = S.map { s -> [Double] in let mu = mean(s); return s.map { $0 - mu } }
         for _ in 0..<300 {
             for k in 0..<nk {
@@ -173,11 +198,11 @@ public enum Fitter {
                 guard denom > 1e-12 else { continue }
                 var num = 0.0
                 for i in 0..<np { num += r[i] * Sc[k][i] }
-                g[k] = min(max(g[k] - num / denom, smin), smax)
+                g[k] = min(max(g[k] - num / denom, smin[k]), smax[k])
             }
         }
         // Diskret finjustering
-        var gi = g.map { min(max($0.rounded(), smin), smax) }
+        var gi = (0..<nk).map { min(max(g[$0].rounded(), smin[$0]), smax[$0]) }
         var best = cost(gi).0
         var improved = true
         while improved {
@@ -185,7 +210,7 @@ public enum Fitter {
             for k in 0..<nk {
                 for d in [-1.0, 1.0] {
                     var cand = gi
-                    cand[k] = min(max(cand[k] + d, smin), smax)
+                    cand[k] = min(max(cand[k] + d, smin[k]), smax[k])
                     let c = cost(cand).0
                     if c < best - 1e-9 { best = c; gi = cand; improved = true }
                 }
@@ -195,7 +220,7 @@ public enum Fitter {
         let (after, level) = cost(gi)
         var corrected = measured
         for k in 0..<nk { for i in corrected.indices { corrected[i] += gi[k] * shapes[k][i] } }
-        return FitResult(steps: gi.map { Int($0) }, values: gi.map { $0 * step },
+        return FitResult(steps: gi.map { Int($0) }, values: gi.map { $0 * step + 0 },
                          rmsBefore: sqrt(before), rmsAfter: sqrt(after), levelOffset: level, corrected: corrected)
     }
 }

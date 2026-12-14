@@ -88,15 +88,25 @@ struct ContentView: View {
             Picker("Profil", selection: $store.carKey) {
                 ForEach(store.availableProfiles) { Text($0.title).tag($0.key) }
             }
+            // Glidebryterområde per bånd (f.eks. Tesla: SUB −5,5…+6, resten −8…+8) og felles trinn
             HStack {
-                Text("Glidebryter")
+                Text("Glidebryter-trinn")
                 Spacer()
-                TextField("min", value: $store.session.profile.vmin, format: .number).frame(width: 50)
-                TextField("maks", value: $store.session.profile.vmax, format: .number).frame(width: 50)
                 TextField("trinn", value: $store.session.profile.step, format: .number).frame(width: 50)
             }
             .keyboardType(.numbersAndPunctuation).multilineTextAlignment(.trailing)
             .onSubmit { store.save() }
+            ForEach(store.session.profile.bands.indices, id: \.self) { k in
+                HStack {
+                    Text(store.session.profile.bands[k].name)
+                    Spacer()
+                    TextField("min", value: bandRange(k, isMax: false), format: .number).frame(width: 50)
+                    TextField("maks", value: bandRange(k, isMax: true), format: .number).frame(width: 50)
+                }
+                .font(.callout)
+                .keyboardType(.numbersAndPunctuation).multilineTextAlignment(.trailing)
+                .onSubmit { store.save() }
+            }
             Button(store.calibrationName.map { "Kalibrering: \($0)" } ?? "Importer UMIK-1-kalibreringsfil …") {
                 showCalImporter = true
             }
@@ -191,7 +201,7 @@ struct ContentView: View {
                 await store.measure(.reference, label: "Referanse")
             }
             ForEach(Array(store.session.profile.bands.enumerated()), id: \.offset) { k, band in
-                measureRow("\(band.name) på \(fmt(store.session.profile.vmax)), resten 0",
+                measureRow("\(band.name) på \(fmt(store.session.profile.range(band).max)), resten 0",
                            done: band.measuredShapePerStep != nil) {
                     await store.measure(.band(k), label: band.name)
                 }
@@ -288,6 +298,21 @@ struct ContentView: View {
                 Image(systemName: done ? "checkmark.circle.fill" : "mic.circle").foregroundStyle(done ? Color.green : Color.accentColor)
             }
         }
+    }
+
+    /// Min/maks for ett bånd. Viser profilens område hvis båndet ikke har eget, og lagrer som eget område.
+    private func bandRange(_ k: Int, isMax: Bool) -> Binding<Double> {
+        Binding(
+            get: {
+                let p = store.session.profile
+                guard p.bands.indices.contains(k) else { return 0 }
+                let r = p.range(p.bands[k])
+                return isMax ? r.max : r.min
+            },
+            set: { v in
+                guard store.session.profile.bands.indices.contains(k) else { return }
+                if isMax { store.session.profile.bands[k].vmax = v } else { store.session.profile.bands[k].vmin = v }
+            })
     }
 
     private func fmt(_ v: Double) -> String {

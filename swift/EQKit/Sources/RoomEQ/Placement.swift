@@ -24,7 +24,8 @@ public enum Placement {
         let avg3 = Analysis.smooth(avg, fraction: 3)
         let shapes = profile.bands.map(profile.shape)
         let res = Fitter.fit(measured: avg3, target: target, shapes: shapes,
-                             vmin: profile.vmin, vmax: profile.vmax, step: profile.step, lo: lo)
+                             vmin: profile.vmin, vmax: profile.vmax, step: profile.step, lo: lo,
+                             limits: profile.limits)
         var eq = [Double](repeating: 0, count: F.count)
         for (k, s) in shapes.enumerated() { for i in eq.indices { eq[i] += Double(res.steps[k]) * s[i] } }
 

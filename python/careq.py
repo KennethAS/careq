@@ -18,12 +18,16 @@ from eqcore import Band, EQProfile, add_common_commands
 
 
 def profiles() -> dict[str, EQProfile]:
-    """Bilprofiler. NB: glidebryterområdene er antatt og MÅ sjekkes i bilen (--range).
+    """Bilprofiler. NB: e-Golf-området er antatt og MÅ sjekkes i bilen (--range).
     Båndformene er gjetninger; mål dem med --reference og --band for et godt resultat."""
     return {
+        # Tesla: 6 bånd (sjekket i bilen 14.12.2026). SUB går fra −5,5 til +6 (under −5,5 er «Demp»,
+        # som aldri brukes); de andre −8 til +8. Trinn 0,5 er antatt. Navnene på bånd 3 og 5 vises
+        # ikke i bilen, og alle båndformene er gjetninger til de er målt.
         "tesla-premium": EQProfile(
-            "tesla-premium", "Tesla Model Y (premium lyd)", -6, 6, 0.5, [
-                Band("Bass", ("lowshelf", 80, 0.7)),
+            "tesla-premium", "Tesla Model Y (premium lyd)", -8, 8, 0.5, [
+                Band("Sub", ("lowshelf", 50, 0.7), vmin=-5.5, vmax=6),
+                Band("Bass", ("lowshelf", 100, 0.7)),
                 Band("Lav mellomtone", ("peak", 250, 0.9)),
                 Band("Mellomtone", ("peak", 1000, 0.9)),
                 Band("Høy mellomtone", ("peak", 3500, 0.9)),

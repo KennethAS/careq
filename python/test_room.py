@@ -72,7 +72,8 @@ def main():
         band.shape_per_step = (C.smooth_db(r, 6) - C.smooth_db(ref, 6)) / 12
     shapes = [C.band_shape(prof, b) for b in prof.bands]
     measured = C.smooth_db(C.power_average(pa), 3)
-    res = C.fit_eq(measured, tgt, shapes, prof.vmin, prof.vmax, prof.step, lo=prof.fit_lo)
+    res = C.fit_eq(measured, tgt, shapes, prof.vmin, prof.vmax, prof.step, lo=prof.fit_lo,
+                   limits=prof.limits())
     print(f"[2] Anbefalt bass/diskant: {res['values']}")
 
     # 3) Verifiser

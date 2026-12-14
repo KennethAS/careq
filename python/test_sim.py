@@ -20,7 +20,7 @@ import eqcore as C
 rng = np.random.default_rng(1)
 
 
-BROAD = True  # grov skjevhet i tonebalansen (det en 5-bånds EQ kan rette)
+BROAD = True  # grov skjevhet i tonebalansen (det en 6-bånds EQ kan rette)
 
 
 def car_db(f):
@@ -38,7 +38,7 @@ def car_db(f):
     return db
 
 
-TRUE_BANDS = [("lowshelf", 110, 0.6), ("peak", 320, 1.2), ("peak", 1300, 1.1),
+TRUE_BANDS = [("lowshelf", 45, 0.8), ("lowshelf", 110, 0.6), ("peak", 320, 1.2), ("peak", 1300, 1.1),
               ("peak", 4200, 1.3), ("highshelf", 8000, 0.6)]
 STEP = 0.5
 
@@ -118,13 +118,18 @@ def main():
     print(f"[2] Med kalibrering: RMS {np.sqrt(np.mean(err2**2)):.2f} dB")
     assert np.sqrt(np.mean(err2 ** 2)) < 0.5
 
-    # 3) Båndidentifisering: mål hvert bånd på +6 (12 trinn)
+    # 0) Profilen: 6 bånd, SUB −5,5…+6, resten −8…+8
+    assert len(prof.bands) == len(TRUE_BANDS) == 6
+    assert prof.limits() == [(-5.5, 6)] + [(-8, 8)] * 5, prof.limits()
+
+    # 3) Båndidentifisering: mål hvert bånd på sin maks (SUB +6, resten +8)
     ref = C.response_db(simulate_recording(flat, delay_s=0.31)) - cal
     shape_err = []
     for k, band in enumerate(prof.bands):
-        steps = [0] * 5; steps[k] = 12
+        n = int(round(prof.band_range(band)[1] / STEP))
+        steps = [0] * len(prof.bands); steps[k] = n
         r = C.response_db(simulate_recording(lambda f, s=steps: true_eq_db(f, s), delay_s=0.2 + 0.05 * k)) - cal
-        band.shape_per_step = (C.smooth_db(r, 6) - C.smooth_db(ref, 6)) / 12
+        band.shape_per_step = (C.smooth_db(r, 6) - C.smooth_db(ref, 6)) / n
         true_shape = biquad_on(C.FREQS, *TRUE_BANDS[k][:2], STEP, TRUE_BANDS[k][2])
         e = (band.shape_per_step - true_shape)[sel] * 12
         shape_err.append(np.sqrt(np.mean(e ** 2)))
@@ -137,7 +142,9 @@ def main():
     measured = C.smooth_db(C.power_average(positions), 3)
     tgt = C.target_db(6, 1)
     shapes = [C.band_shape(prof, b) for b in prof.bands]
-    res = C.fit_eq(measured, tgt, shapes, prof.vmin, prof.vmax, prof.step)
+    res = C.fit_eq(measured, tgt, shapes, prof.vmin, prof.vmax, prof.step, limits=prof.limits())
+    for v, (a, b) in zip(res["values"], prof.limits()):
+        assert a <= v <= b, (v, a, b)
     print(f"[4] Anbefalt: {res['values']}  RMS {res['rms_before_db']:.2f} -> {res['rms_after_db']:.2f} dB (målt modell)")
 
     # 5) Verifiser i "bilen": ny måling med de anbefalte innstillingene
@@ -161,7 +168,7 @@ def main():
     # 6) Uten båndmåling (bare gjetninger): hvor mye dårligere?
     prof2 = careq.profiles()["tesla-premium"]
     shapes2 = [C.band_shape(prof2, b) for b in prof2.bands]
-    res2 = C.fit_eq(measured, tgt, shapes2, prof2.vmin, prof2.vmax, prof2.step)
+    res2 = C.fit_eq(measured, tgt, shapes2, prof2.vmin, prof2.vmax, prof2.step, limits=prof2.limits())
     after2_pos = [C.response_db(simulate_recording(lambda f: true_eq_db(f, res2["steps"]), position_jitter=2.5,
                                                     delay_s=rng.uniform(0.1, 0.6))) - cal for _ in range(6)]
     ra2 = rms_to_target(C.smooth_db(C.power_average(after2_pos), 3))
@@ -172,9 +179,24 @@ def main():
     S = np.array([s[fsel] for s in shapes]).T
     A = np.column_stack([S - S.mean(0)])
     bvec = (tgt - measured)[fsel]; bvec = bvec - bvec.mean()
-    ls = lsq_linear(A, bvec, bounds=(prof.vmin / prof.step, prof.vmax / prof.step))
+    lim = np.array(prof.limits()) / prof.step
+    ls = lsq_linear(A, bvec, bounds=(lim[:, 0], lim[:, 1]))
     print(f"[7] scipy kontinuerlig optimum (trinn): {np.round(ls.x, 1).tolist()}  vs vår diskrete: {res['steps']}")
     assert np.max(np.abs(ls.x - np.array(res["steps"]))) <= 1.5
+
+    # 7b) Område per bånd: kurve som krever −7 dB på SUB og −7 dB på mellomtone.
+    #     SUB skal stoppe på −5,5 (under er «Demp»), mellomtonen skal få gå forbi −6.
+    want = np.zeros(len(shapes)); want[0] = -14; want[3] = -14
+    m_lim = tgt - want @ np.array(shapes)
+    r_lim = C.fit_eq(m_lim, tgt, shapes, prof.vmin, prof.vmax, prof.step, limits=prof.limits())
+    print(f"[7b] Område per bånd: {r_lim['values']}")
+    assert r_lim["values"][0] == -5.5, r_lim["values"]
+    assert r_lim["values"][3] <= -6.5, r_lim["values"]
+    for v, (a, b) in zip(r_lim["values"], prof.limits()):
+        assert a <= v <= b, (v, a, b)
+    # Felles område (gammel oppførsel) gjelder fortsatt når limits ikke gis
+    r_old = C.fit_eq(m_lim, tgt, shapes, -6, 6, 0.5)
+    assert min(r_old["values"]) >= -6 and max(r_old["values"]) <= 6
 
     # 8) CLI ende-til-ende med WAV-filer
     from scipy.io import wavfile
@@ -186,6 +208,31 @@ def main():
     careq.main(["fit", "--car", "egolf", "--positions", *paths, "--cal", calpath,
             "--plot", os.path.join(tmp, "plot.png"), "--json", os.path.join(tmp, "res.json")])
 
+    # 9) CLI for Tesla: referanse + 6 bånd (hvert på sin maks), sjekk at områdene holdes
+    import json
+    def wav(name, fn):
+        p = os.path.join(tmp, name)
+        wavfile.write(p, C.FS, (simulate_recording(fn, 0.0, rng.uniform(0.1, 0.5)) * 2 ** 31).astype(np.int32))
+        return p
+    ref_p = wav("t_ref.wav", flat)
+    band_p = []
+    for k, band in enumerate(prof.bands):
+        n = int(round(prof.band_range(band)[1] / STEP))
+        steps = [0] * len(prof.bands); steps[k] = n
+        band_p.append(wav(f"t_band{k}.wav", lambda f, s=steps: true_eq_db(f, s)))
+    out = os.path.join(tmp, "tesla.json")
+    careq.main(["fit", "--car", "tesla-premium", "--positions", *paths, "--cal", calpath,
+                "--reference", ref_p, "--band", *band_p, "--json", out])
+    settings = json.load(open(out))["settings"]
+    print(f"[9] CLI Tesla: {settings}")
+    assert list(settings) == [b.name for b in prof.bands]
+    for (name, v), (a, b) in zip(settings.items(), prof.limits()):
+        assert a <= v <= b, (name, v, a, b)
+    # --range overstyrer alle bånd
+    careq.main(["fit", "--car", "tesla-premium", "--positions", *paths, "--cal", calpath,
+                "--reference", ref_p, "--band", *band_p, "--range", "-6", "6", "0.5", "--json", out])
+    assert all(-6 <= v <= 6 for v in json.load(open(out))["settings"].values())
+
     # Lagre figur av simulert Tesla-resultat for dokumentasjonen
     import matplotlib
     matplotlib.use("Agg")
@@ -193,7 +240,7 @@ def main():
     off_b = np.mean((tgt - measured)[fsel]); off_a = np.mean((tgt - after)[fsel])
     fig, ax = plt.subplots(figsize=(9, 4.5))
     ax.semilogx(C.FREQS, measured + off_b, color="#999", label=f"Før (flat EQ), RMS {rb:.1f} dB")
-    ax.semilogx(C.FREQS, after + off_a, color="#1f6feb", label=f"Etter (5-bånds EQ), RMS {ra:.1f} dB")
+    ax.semilogx(C.FREQS, after + off_a, color="#1f6feb", label=f"Etter (6-bånds EQ), RMS {ra:.1f} dB")
     ax.semilogx(C.FREQS, tgt, "--", color="#d29922", label="Målkurve")
     ax.set_xlim(20, 20000); ax.set_ylim(-20, 15); ax.grid(True, which="both", alpha=.3)
     ax.set_xlabel("Hz"); ax.set_ylabel("dB"); ax.legend(); ax.set_title("Simulert bil: før/etter")

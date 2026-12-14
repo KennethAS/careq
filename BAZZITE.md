@@ -57,18 +57,30 @@ Legg dem på en USB-pinne (FAT32) for bilen eller Powernode-en.
 
 Bilen spiller fra USB-pinnen; start sporet når skriptet sier fra (eller rett før).
 
+Før måling i Teslaen: trykk ⟲ i Tone-menyen så alle bånd står på 0, balanse/fader i midten, og sett
+«Omsluttende lyd» på et fast trinn (ikke Auto – Auto endrer seg etter medietypen). Bruk samme trinn
+som du lytter med til vanlig.
+
 ```bash
 tools/opptak.sh tesla_ref            # alle bånd 0, mikrofon fast ved nakkestøtten
-tools/opptak.sh tesla_bass           # Bass på maks, resten 0 – osv. for alle 5 bånd
+tools/opptak.sh tesla_sub            # SUB på maks (+6), resten 0
+tools/opptak.sh tesla_bass           # BASS på maks (+8), resten 0 – osv. for alle 6 bånd
 ...
 tools/opptak.sh tesla_pos1           # alt 0, 5–8 posisjoner rundt hodet
 ...
-distrobox enter careq -- python3 python/careq.py fit --car tesla-premium --cal 90deg.txt --range -6 6 0.5 \
+distrobox enter careq -- python3 python/careq.py fit --car tesla-premium --cal 90deg.txt \
     --reference opptak/tesla_ref.wav \
-    --band opptak/tesla_bass.wav opptak/tesla_lavmid.wav opptak/tesla_mid.wav opptak/tesla_hoymid.wav opptak/tesla_diskant.wav \
+    --band opptak/tesla_sub.wav opptak/tesla_bass.wav opptak/tesla_lavmid.wav opptak/tesla_mid.wav \
+           opptak/tesla_hoymid.wav opptak/tesla_diskant.wav \
     --positions opptak/tesla_pos*.wav --plot tesla.png
 ```
-`--range` = glidebryterens min, maks og trinn slik bilen faktisk viser dem.
+Teslaen har 6 bånd i denne rekkefølgen: SUB, BASS, (lav mellomtone), MID, (høy mellomtone), DISK.
+Profilen kjenner områdene: SUB −5,5…+6 (under −5,5 er «Demp», som aldri foreslås), de andre −8…+8,
+trinn 0,5. Hvert bånd måles på sin egen maks. Står et bånd på noe annet enn maks under båndmålingen,
+oppgi verdien slik: `tesla_sub.wav@4`.
+
+`--range MIN MAKS TRINN` setter samme område for alle bånd (overstyrer områdene i profilen). Bruk det for
+e-Golf når du har sjekket bilen, f.eks. `--range -9 9 1`.
 
 ## Stua – RoomEQ (eksperimentelt, Powernode 2)
 

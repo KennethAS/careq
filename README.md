@@ -13,7 +13,7 @@ lydkilder (også Teslas egen Spotify).
 
 | Del | Status |
 |---|---|
-| **CarEQ** – Tesla Model Y (premium, 5 bånd) og VW e-Golf (Discover Pro, 3 bånd) | **Hovedsak.** Algoritmen er testet i simulering; appen bygger. Neste: første ekte måling i begge bilene. |
+| **CarEQ** – Tesla Model Y (premium, 6 bånd) og VW e-Golf (Discover Pro, 3 bånd) | **Hovedsak.** Algoritmen er testet i simulering; appen bygger. Neste: første ekte måling i begge bilene. |
 | **RoomEQ** – stua (Bluesound Powernode 2: bass/diskant, plassering, LiDAR-skanning) | **Eksperimentelt, på vent.** Koden er med og testes, men utvikles videre først når CarEQ er verifisert. Skjult i appen til det slås på. |
 
 Begge bygger på samme målekjerne (EQCore). Når CarEQ virker i praksis, er kjernen bevist, og RoomEQ er
@@ -28,6 +28,7 @@ i hovedsak en egen profil pluss plasseringsverktøyene.
 | `python/roomeq.py` | **RoomEQ** (CLI): stueprofil + `compare`, `room`, `scan` i tillegg. |
 | `python/roomscan.py` | Analyse av romskanning (JSON fra appen). Brukes av `roomeq.py scan`. |
 | `python/test_*.py` | Simuleringstester: bil (`test_sim`), stue (`test_room`), romskanning (`test_roomscan`). |
+| `swift/EQKit/Tests` | Swift-tester for tilpasningen (område per bånd). Kjøres med `swift test` i CI. |
 | `swift/EQKit` | Swift-pakke for appen: `EQCore` (kjerne + bilprofiler) og `RoomEQ` (stue). Kun Foundation. Kommandolinjeverktøyene er i Python. |
 | `ios/` | SwiftUI-app for iPhone/iPad. Bilene først; stua under «Eksperimentelt». |
 | `tools/` | Opptaksskript (Linux), sikkerhetssjekk, generering av Swift Playgrounds-versjon. |
@@ -43,8 +44,8 @@ python3 python/careq.py sweep sweep.wav                    # legg på USB-pinne,
 python3 python/careq.py sweep left.wav --channel left      # for balansesjekk
 python3 python/careq.py sweep right.wav --channel right
 # Ta opp med UMIK-1 (48 kHz), f.eks. tools/opptak.sh pos1
-python3 python/careq.py fit --car tesla-premium --cal 90deg.txt --range -6 6 0.5 \
-    --reference ref.wav --band bass.wav lavmid.wav mid.wav hoymid.wav diskant.wav \
+python3 python/careq.py fit --car tesla-premium --cal 90deg.txt \
+    --reference ref.wav --band sub.wav bass.wav lavmid.wav mid.wav hoymid.wav diskant.wav \
     --positions pos1.wav pos2.wav pos3.wav pos4.wav pos5.wav --plot resultat.png
 ```
 Opptaket kan startes når som helst før sporet; verktøyet finner sweepen selv.
@@ -53,16 +54,25 @@ Bruk UMIK-1-kalibreringsfilen for **90°** når mikrofonen peker mot taket.
 ## Måleprosedyre (bil)
 
 1. Bilen parkert, stille omgivelser, klima av, dører lukket. Fast volum (ca. 70–80 dB i førersetet) – **ikke endre volumet underveis**.
-2. Alle EQ-bånd på 0, balanse/fader midtstilt, surround/«immersive» av.
-3. **Lær EQ-en:** mikrofonen fast ved nakkestøtten. Mål referanse (alt 0), deretter ett bånd om gangen på maks.
+2. Alle EQ-bånd på 0 (Tesla: ⟲ i Tone-menyen), balanse/fader midtstilt. Tesla: «Omsluttende lyd» på et
+   fast trinn, **ikke Auto** (Auto endrer seg etter medietypen) – helst det trinnet du lytter med.
+3. **Lær EQ-en:** mikrofonen fast ved nakkestøtten. Mål referanse (alt 0), deretter ett bånd om gangen på
+   sin maks (Tesla: SUB +6, de andre +8).
 4. **Posisjoner:** 5–8 målinger med flat EQ, mikrofonen spredt ca. ±15 cm rundt hodet, pekende mot taket.
 5. Still inn de anbefalte verdiene og mål 3 ganger til for å verifisere.
 6. (Valgfritt) balanse: venstre/høyre-sweep, juster til forskjellen er under 1 dB.
 
-Glidebryterområdene i profilene er antatt (Tesla −6…+6 i trinn på 0,5, e-Golf −9…+9) – sjekk i bilen og
-oppgi dem med `--range` (eller i appen).
+**Glidebryterområder.** Hvert bånd kan ha sitt eget område. Tesla (sjekket i bilen): 6 bånd – SUB, BASS,
+(lav mellomtone), MID, (høy mellomtone), DISK. SUB går fra −5,5 til +6 (under −5,5 står «Demp», som aldri
+foreslås), de andre fra −8 til +8. Trinnet 0,5 er antatt. Navnene på bånd 3 og 5 vises ikke i bilen, og
+båndformene er gjetninger til de er målt. e-Golf (−9…+9, trinn 1) er fortsatt antatt – sjekk i bilen og
+oppgi med `--range` (samme område for alle bånd) eller per bånd i appen.
 
 ## Appen (iPhone/iPad)
+
+Under oppsett kan min/maks settes per bånd, og trinnet felles. En lagret økt fra en eldre profil (f.eks.
+Tesla med 5 bånd) byttes automatisk til gjeldende profil; båndmålingene må da tas på nytt, mens referanse
+og posisjoner beholdes.
 
 **Installer:** GitHub Actions bygger en usignert `CarEQ.ipa` ved hver endring (Actions → siste kjøring →
 Artifacts → `CarEQ-ipa`). Installer med Sideloadly fra en Mac eller Windows-PC via kabel. Første gang:
@@ -116,4 +126,4 @@ gir ingen merkbar veggrefleks. Appen varsler om asymmetri (vegg på én side, å
 ## Bygging i skyen
 
 `.github/workflows/bygg.yml` kjører sikkerhetssjekken, alle Python-testene og bygger appen med Xcode på
-macOS (med varsel om tunge Swift-uttrykk). Arbeidsreglene for endringer står i [CLAUDE.md](CLAUDE.md).
+macOS (med varsel om tunge Swift-uttrykk). Swift-testene i `swift/EQKit` kjøres på macOS før app-bygget. Arbeidsreglene for endringer står i [CLAUDE.md](CLAUDE.md).

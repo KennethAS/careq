@@ -202,6 +202,8 @@ class Band:
     name: str
     guess: tuple  # (type, f0, Q) – kun brukt hvis båndet ikke er målt
     shape_per_step: np.ndarray | None = None  # dB per glidebryter-trinn
+    vmin: float | None = None   # eget område for dette båndet (None = profilens område)
+    vmax: float | None = None
 
 
 @dataclass
@@ -216,6 +218,21 @@ class EQProfile:
     tilt_default: float = 1.0   # fall per oktav over 1 kHz
     fit_lo: float = FIT_LO      # laveste frekvens som tas med i tilpasningen
     room: bool = False          # stue (har plasseringsverktøy) eller bil
+
+
+    def band_range(self, band: Band) -> tuple[float, float]:
+        """Glidebryterområdet for ett bånd: eget område hvis satt, ellers profilens."""
+        return (self.vmin if band.vmin is None else band.vmin,
+                self.vmax if band.vmax is None else band.vmax)
+
+    def limits(self) -> list[tuple[float, float]]:
+        return [self.band_range(b) for b in self.bands]
+
+    def set_range(self, vmin: float, vmax: float, step: float) -> None:
+        """Samme område for alle bånd (overstyrer egne områder per bånd)."""
+        self.vmin, self.vmax, self.step = vmin, vmax, step
+        for b in self.bands:
+            b.vmin = b.vmax = None
 
 
 CarProfile = EQProfile          # gammelt navn, beholdt for bakoverkompatibilitet
@@ -241,11 +258,13 @@ def target_db(bass_boost: float = 6.0, tilt_per_oct: float = 1.0) -> np.ndarray:
 
 def fit_eq(measured: np.ndarray, target: np.ndarray, shapes: list[np.ndarray],
            vmin: float, vmax: float, step: float,
-           lo: float = FIT_LO, hi: float = FIT_HI) -> dict:
+           lo: float = FIT_LO, hi: float = FIT_HI,
+           limits: list[tuple[float, float]] | None = None) -> dict:
     """
     Finn glidebryterverdier g_k (i trinn) som minimerer
         sum_f w(f) * (M(f) + sum_k g_k*step_units*S_k(f) + c - T(f))^2
     der c er fritt nivå (volum). Begrenset koordinatsøk, deretter diskret finjustering.
+    limits: eget (min, maks) per bånd; uten den gjelder vmin/vmax for alle bånd.
     Identisk algoritme i Swift-appen.
     """
     sel = (FREQS >= lo) & (FREQS <= hi)
@@ -254,7 +273,12 @@ def fit_eq(measured: np.ndarray, target: np.ndarray, shapes: list[np.ndarray],
     # Mindre vekt på de nederste og øverste oktavene
     w = np.ones(m.size)
     nk = len(shapes)
-    smin, smax = int(round(vmin / step)), int(round(vmax / step))
+    if limits is None:
+        limits = [(vmin, vmax)] * nk
+    if len(limits) != nk:
+        raise ValueError(f"limits har {len(limits)} områder, men det er {nk} bånd")
+    smin = np.array([int(round(a / step)) for a, _ in limits])
+    smax = np.array([int(round(b / step)) for _, b in limits])
 
     def cost(g):
         r = m + g @ S - t
@@ -263,7 +287,7 @@ def fit_eq(measured: np.ndarray, target: np.ndarray, shapes: list[np.ndarray],
         return float(np.sum(w * r * r) / np.sum(w)), c
 
     # Kontinuerlig koordinatsøk med klemming
-    g = np.zeros(nk)
+    g = np.clip(np.zeros(nk), smin, smax)   # start på 0, eller nærmeste lovlige verdi
     for _ in range(300):
         for k in range(nk):
             r = m + g @ S - t
@@ -273,7 +297,7 @@ def fit_eq(measured: np.ndarray, target: np.ndarray, shapes: list[np.ndarray],
             if denom < 1e-12:
                 continue
             delta = -np.sum(w * r * sk) / denom
-            g[k] = min(max(g[k] + delta, smin), smax)
+            g[k] = min(max(g[k] + delta, smin[k]), smax[k])
     # Diskret: avrund og forbedre trinnvis
     gi = np.clip(np.round(g), smin, smax)
     best, _ = cost(gi)
@@ -283,7 +307,7 @@ def fit_eq(measured: np.ndarray, target: np.ndarray, shapes: list[np.ndarray],
         for k in range(nk):
             for d in (-1, 1):
                 cand = gi.copy()
-                cand[k] = min(max(cand[k] + d, smin), smax)
+                cand[k] = min(max(cand[k] + d, smin[k]), smax[k])
                 cst, _ = cost(cand)
                 if cst < best - 1e-9:
                     best, gi, improved = cst, cand, True
@@ -292,7 +316,7 @@ def fit_eq(measured: np.ndarray, target: np.ndarray, shapes: list[np.ndarray],
     corrected = measured + gi @ np.array(shapes)
     return {
         "steps": gi.astype(int).tolist(),
-        "values": (gi * step).tolist(),
+        "values": (gi * step + 0.0).tolist(),   # + 0.0 unngår «-0.0»
         "rms_before_db": math.sqrt(before),
         "rms_after_db": math.sqrt(after),
         "level_offset_db": level,
@@ -324,7 +348,7 @@ def cmd_sweep(a):
 def cmd_fit(a):
     prof = copy.deepcopy(a.profiles[a.profile])
     if a.range:
-        prof.vmin, prof.vmax, prof.step = a.range
+        prof.set_range(*a.range)
     cal = load_calibration(a.cal) if a.cal else None
     if cal is None:
         print("ADVARSEL: ingen kalibreringsfil (--cal). Diskanten kan bli feil.", file=sys.stderr)
@@ -340,7 +364,7 @@ def cmd_fit(a):
         for i, spec in enumerate(a.band):
             path, value = spec.split("@") if "@" in spec else (spec, None)
             band = prof.bands[i]
-            v = float(value) if value is not None else prof.vmax
+            v = float(value) if value is not None else prof.band_range(band)[1]
             diff = smooth_db(_measure(path, cal), 6) - smooth_db(ref, 6)
             band.shape_per_step = diff / (v / prof.step)
             print(f"  Målte båndform for {band.name} (satt til {v:+g})")
@@ -352,7 +376,7 @@ def cmd_fit(a):
     tilt = prof.tilt_default if a.tilt is None else a.tilt
     lo = prof.fit_lo if a.fit_lo is None else a.fit_lo
     tgt = target_db(bass, tilt)
-    res = fit_eq(measured, tgt, shapes, prof.vmin, prof.vmax, prof.step, lo=lo)
+    res = fit_eq(measured, tgt, shapes, prof.vmin, prof.vmax, prof.step, lo=lo, limits=prof.limits())
 
     print(f"\n{prof.title} – anbefalte innstillinger:")
     for b, v in zip(prof.bands, res["values"]):
@@ -425,7 +449,8 @@ def add_common_commands(sub, profiles: dict[str, EQProfile], profile_flag: str, 
                    help="ett opptak per bånd i rekkefølge, samme plass som --reference, "
                         "f.eks. bass.wav@6 (verdien glidebryteren sto på; standard = maks)")
     f.add_argument("--range", nargs=3, type=float, metavar=("MIN", "MAX", "TRINN"),
-                   help=f"glidebryterområde {what}, f.eks. -6 6 0.5")
+                   help=f"glidebryterområde {what} for alle bånd, f.eks. -6 6 0.5 "
+                        "(overstyrer egne områder per bånd i profilen)")
     f.add_argument("--bass", type=float, help="bassløft i målkurven (dB); standard fra profilen")
     f.add_argument("--tilt", type=float, help="fall per oktav over 1 kHz (dB); standard fra profilen")
     f.add_argument("--fit-lo", type=float, help="laveste frekvens i tilpasningen (Hz)")
