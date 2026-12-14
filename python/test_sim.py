@@ -194,6 +194,13 @@ def main():
     assert r_lim["values"][3] <= -6.5, r_lim["values"]
     for v, (a, b) in zip(r_lim["values"], prof.limits()):
         assert a <= v <= b, (v, a, b)
+    # Samme tilfeller med gjettede båndformer: fasit for paritetstesten i Swift (FitLimitsTests)
+    g_sh = [C.band_shape(prof2, b) for b in prof2.bands]
+    lim2 = prof2.limits()
+    ga = C.fit_eq(tgt + 20 * g_sh[0], tgt, g_sh, prof2.vmin, prof2.vmax, prof2.step, limits=lim2)
+    gb = C.fit_eq(tgt + 14 * g_sh[0] + 14 * g_sh[3], tgt, g_sh, prof2.vmin, prof2.vmax, prof2.step, limits=lim2)
+    assert ga["values"][0] == -5.5, ga["values"]
+    assert gb["values"] == [-5.0, -1.0, 0.0, -7.0, 0.0, 0.0], gb["values"]
     # Felles område (gammel oppførsel) gjelder fortsatt når limits ikke gis
     r_old = C.fit_eq(m_lim, tgt, shapes, -6, 6, 0.5)
     assert min(r_old["values"]) >= -6 and max(r_old["values"]) <= 6
