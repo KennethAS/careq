@@ -101,7 +101,7 @@ public struct EQProfile: Codable, Identifiable, Hashable {
     /// NB: e-Golf-området er antatt og må kontrolleres i bilen.
     public static let cars: [EQProfile] = [
         // Tesla: 6 bånd (sjekket i bilen 14.12.2026). SUB −5,5…+6 (under −5,5 er «Demp», brukes aldri),
-        // resten −8…+8. Trinn 0,5 er antatt. Båndformene er gjetninger til de er målt.
+        // resten −8…+8, trinn 0,5 (alt sjekket i bilen). Båndformene er gjetninger til de er målt.
         EQProfile(key: "tesla-premium", title: "Tesla Model Y (premium)", vmin: -8, vmax: 8, step: 0.5, bands: [
             Band(name: "Sub", guessKind: .lowshelf, guessF0: 50, guessQ: 0.7, vmin: -5.5, vmax: 6),
             Band(name: "Bass", guessKind: .lowshelf, guessF0: 100, guessQ: 0.7),

@@ -64,7 +64,7 @@ Bruk UMIK-1-kalibreringsfilen for **90°** når mikrofonen peker mot taket.
 
 **Glidebryterområder.** Hvert bånd kan ha sitt eget område. Tesla (sjekket i bilen): 6 bånd – SUB, BASS,
 (lav mellomtone), MID, (høy mellomtone), DISK. SUB går fra −5,5 til +6 (under −5,5 står «Demp», som aldri
-foreslås), de andre fra −8 til +8. Trinnet 0,5 er antatt. Navnene på bånd 3 og 5 vises ikke i bilen, og
+foreslås), de andre fra −8 til +8, i trinn på 0,5 (sjekket i bilen). Navnene på bånd 3 og 5 vises ikke i bilen, og
 båndformene er gjetninger til de er målt. e-Golf (−9…+9, trinn 1) er fortsatt antatt – sjekk i bilen og
 oppgi med `--range` (samme område for alle bånd) eller per bånd i appen.
 

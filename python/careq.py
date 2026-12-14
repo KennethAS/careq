@@ -22,7 +22,7 @@ def profiles() -> dict[str, EQProfile]:
     Båndformene er gjetninger; mål dem med --reference og --band for et godt resultat."""
     return {
         # Tesla: 6 bånd (sjekket i bilen 14.12.2026). SUB går fra −5,5 til +6 (under −5,5 er «Demp»,
-        # som aldri brukes); de andre −8 til +8. Trinn 0,5 er antatt. Navnene på bånd 3 og 5 vises
+        # som aldri brukes); de andre −8 til +8, trinn 0,5 (sjekket). Navnene på bånd 3 og 5 vises
         # ikke i bilen, og alle båndformene er gjetninger til de er målt.
         "tesla-premium": EQProfile(
             "tesla-premium", "Tesla Model Y (premium lyd)", -8, 8, 0.5, [
