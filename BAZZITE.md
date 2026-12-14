@@ -5,12 +5,36 @@ PipeWire (`pw-record`), siden PipeWire eier lydkortene.
 
 ## Oppsett (én gang)
 
+I en terminal (Konsole) på Bazzite:
+
 ```bash
-cd ~/careq            # der du pakket ut zip-filen
+git clone https://github.com/KennethAS/careq.git ~/careq
+cd ~/careq
 distrobox create -n careq -i registry.fedoraproject.org/fedora:latest
 distrobox enter careq -- sudo dnf install -y python3-numpy python3-scipy python3-matplotlib
 chmod +x tools/opptak.sh
 ```
+
+Senere oppdateringer: `cd ~/careq && git pull`.
+
+## Sjekk at alt virker (uten mikrofon, ca. 1 minutt)
+
+```bash
+cd ~/careq/python
+distrobox enter careq -- python3 test_sim.py        # skal ende med «Alle tester OK»
+distrobox enter careq -- python3 test_room.py       # «Alle stuetester OK»
+distrobox enter careq -- python3 test_roomscan.py   # «Alle romskanningstester OK»
+cd ~/careq
+```
+
+## Sjekk mikrofonen (ca. 1 minutt)
+
+```bash
+wpctl status                       # UMIK-1 skal stå under «Sources», med * foran (standard)
+tools/opptak.sh mikrotest 5        # snakk eller klapp litt
+pw-play opptak/mikrotest.wav       # hører du deg selv, virker opptaket
+```
+Mappen `opptak/` og kalibreringsfiler lastes aldri opp til GitHub (står i `.gitignore`).
 
 Last ned kalibreringsfilen for din UMIK-1 fra miniDSP (oppgi serienummeret).
 Bruk **90°-filen** når mikrofonen peker mot taket (slik prosedyren sier), 0°-filen bare når den peker rett mot høyttaleren.

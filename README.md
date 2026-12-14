@@ -1,5 +1,10 @@
 # CarEQ – målt EQ-innstilling for bil og stue (POC)
 
+> **Laget med AI.** Hele prosjektet – kode, tester, dokumentasjon og byggeoppsett – er skrevet av
+> Claude (Anthropic) i samtale med eieren av repoet, som har styrt arbeidet og testet på egne enheter.
+> Det er et hobbyprosjekt og et proof of concept: algoritmene er testet i simulering, men målingene er
+> ikke verifisert mot profesjonelle verktøy. Bruk på eget ansvar.
+
 Måler bilens frekvensrespons med UMIK-1 og regner ut de beste verdiene for bilens
 **innebygde** equalizer (Tesla: 5 bånd, e-Golf: bass/mellomtone/diskant).
 Ingen inngrep i bilen, ingen innkjøp. Virker for alle lydkilder, også Teslas egen Spotify.
@@ -13,8 +18,8 @@ Ingen inngrep i bilen, ingen innkjøp. Virker for alle lydkilder, også Teslas e
 | `python/roomscan.py` | Analyse av romskanning (JSON fra appen): avstander, åpne sider, stereotrekant, råd. |
 | `python/test_roomscan.py` | Syntetisk åpen stue: tester romskanningsanalysen. |
 | `python/test_room.py` | Simulert stue (Powernode 2): plassering + bass/diskant. `python3 test_room.py` |
-| `swift/CarEQCore` | Samme algoritme i ren Swift (kun Foundation) – bygger på iOS og Linux. **Ikke kompilert ennå.** |
-| `ios/` | SwiftUI-app for iPhone (UMIK-1 i USB-C). **Ikke kompilert ennå.** |
+| `swift/CarEQCore` | Samme algoritme i ren Swift (kun Foundation) – bygger på iOS og Linux. Bygges i GitHub Actions. |
+| `ios/` | SwiftUI-app for iPhone/iPad (UMIK-1 i USB-C, LiDAR-skanning). Bygges i GitHub Actions; ikke testet på enhet ennå. |
 | `docs/simulering.png` | Før/etter i simulert bil |
 
 ## Sikkerhet (offentlig repo)
