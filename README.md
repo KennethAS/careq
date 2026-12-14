@@ -1,26 +1,107 @@
-# CarEQ – målt EQ-innstilling for bil og stue (POC)
+# CarEQ – målt EQ-innstilling for bilen (POC)
 
 > **Laget med AI.** Hele prosjektet – kode, tester, dokumentasjon og byggeoppsett – er skrevet av
 > Claude (Anthropic) i samtale med eieren av repoet, som har styrt arbeidet og testet på egne enheter.
 > Det er et hobbyprosjekt og et proof of concept: algoritmene er testet i simulering, men målingene er
 > ikke verifisert mot profesjonelle verktøy. Bruk på eget ansvar.
 
-Måler bilens frekvensrespons med UMIK-1 og regner ut de beste verdiene for bilens
-**innebygde** equalizer (Tesla: 5 bånd, e-Golf: bass/mellomtone/diskant).
-Ingen inngrep i bilen, ingen innkjøp. Virker for alle lydkilder, også Teslas egen Spotify.
+Måler bilens frekvensrespons med en UMIK-1-mikrofon og regner ut de beste verdiene for bilens
+**innebygde** equalizer. Ingen inngrep i bilen og ingen innkjøp, og innstillingene virker for alle
+lydkilder (også Teslas egen Spotify).
 
-## Innhold
+## Status og prioritering
 
-| Mappe | Hva |
+| Del | Status |
 |---|---|
-| `python/careq.py` | Referanseimplementasjon + CLI (Linux/macOS). Kun numpy+scipy. **Testet.** |
-| `python/test_sim.py` | Simulert bil: tester hele kjeden ende-til-ende. `python3 test_sim.py` |
-| `python/roomscan.py` | Analyse av romskanning (JSON fra appen): avstander, åpne sider, stereotrekant, råd. |
-| `python/test_roomscan.py` | Syntetisk åpen stue: tester romskanningsanalysen. |
-| `python/test_room.py` | Simulert stue (Powernode 2): plassering + bass/diskant. `python3 test_room.py` |
-| `swift/CarEQCore` | Samme algoritme i ren Swift (kun Foundation) – bygger på iOS og Linux. Bygges i GitHub Actions. |
-| `ios/` | SwiftUI-app for iPhone/iPad (UMIK-1 i USB-C, LiDAR-skanning). Bygges i GitHub Actions; ikke testet på enhet ennå. |
-| `docs/simulering.png` | Før/etter i simulert bil |
+| **CarEQ** – Tesla Model Y (premium, 5 bånd) og VW e-Golf (Discover Pro, 3 bånd) | **Hovedsak.** Algoritmen er testet i simulering; appen bygger. Neste: første ekte måling i begge bilene. |
+| **RoomEQ** – stua (Bluesound Powernode 2: bass/diskant, plassering, LiDAR-skanning) | **Eksperimentelt, på vent.** Koden er med og testes, men utvikles videre først når CarEQ er verifisert. Skjult i appen til det slås på. |
+
+Begge bygger på samme målekjerne (EQCore). Når CarEQ virker i praksis, er kjernen bevist, og RoomEQ er
+i hovedsak en egen profil pluss plasseringsverktøyene.
+
+## Struktur
+
+| Sti | Hva |
+|---|---|
+| `python/eqcore.py` | **Felles kjerne:** målesignal, dekonvolusjon, kalibrering, glatting, båndlæring, tilpasning. |
+| `python/careq.py` | **CarEQ** (CLI): bilprofiler + `sweep`, `fit`, `balance`. |
+| `python/roomeq.py` | **RoomEQ** (CLI): stueprofil + `compare`, `room`, `scan` i tillegg. |
+| `python/roomscan.py` | Analyse av romskanning (JSON fra appen). Brukes av `roomeq.py scan`. |
+| `python/test_*.py` | Simuleringstester: bil (`test_sim`), stue (`test_room`), romskanning (`test_roomscan`). |
+| `swift/EQKit` | Swift-pakke: `EQCore` (kjerne + bilprofiler), `RoomEQ` (stue), `eq-cli`. Kun Foundation – bygger på iOS og Linux. |
+| `ios/` | SwiftUI-app for iPhone/iPad. Bilene først; stua under «Eksperimentelt». |
+| `tools/` | Opptaksskript (Linux), sikkerhetssjekk, generering av Swift Playgrounds-versjon. |
+| `docs/simulering.png` | Før/etter i simulert bil. |
+
+## CarEQ – kom i gang på Linux
+
+Se [BAZZITE.md](BAZZITE.md) for full veiledning (distrobox + PipeWire). Kort:
+
+```bash
+pip install numpy scipy matplotlib
+python3 python/careq.py sweep sweep.wav                    # legg på USB-pinne, spill i bilen
+python3 python/careq.py sweep left.wav --channel left      # for balansesjekk
+python3 python/careq.py sweep right.wav --channel right
+# Ta opp med UMIK-1 (48 kHz), f.eks. tools/opptak.sh pos1
+python3 python/careq.py fit --car tesla-premium --cal 90deg.txt --range -6 6 0.5 \
+    --reference ref.wav --band bass.wav lavmid.wav mid.wav hoymid.wav diskant.wav \
+    --positions pos1.wav pos2.wav pos3.wav pos4.wav pos5.wav --plot resultat.png
+```
+Opptaket kan startes når som helst før sporet; verktøyet finner sweepen selv.
+Bruk UMIK-1-kalibreringsfilen for **90°** når mikrofonen peker mot taket.
+
+## Måleprosedyre (bil)
+
+1. Bilen parkert, stille omgivelser, klima av, dører lukket. Fast volum (ca. 70–80 dB i førersetet) – **ikke endre volumet underveis**.
+2. Alle EQ-bånd på 0, balanse/fader midtstilt, surround/«immersive» av.
+3. **Lær EQ-en:** mikrofonen fast ved nakkestøtten. Mål referanse (alt 0), deretter ett bånd om gangen på maks.
+4. **Posisjoner:** 5–8 målinger med flat EQ, mikrofonen spredt ca. ±15 cm rundt hodet, pekende mot taket.
+5. Still inn de anbefalte verdiene og mål 3 ganger til for å verifisere.
+6. (Valgfritt) balanse: venstre/høyre-sweep, juster til forskjellen er under 1 dB.
+
+Glidebryterområdene i profilene er antatt (Tesla −6…+6 i trinn på 0,5, e-Golf −9…+9) – sjekk i bilen og
+oppgi dem med `--range` (eller i appen).
+
+## Appen (iPhone/iPad)
+
+**Installer:** GitHub Actions bygger en usignert `CarEQ.ipa` ved hver endring (Actions → siste kjøring →
+Artifacts → `CarEQ-ipa`). Installer med Sideloadly fra en Mac eller Windows-PC via kabel. Første gang:
+slå på Utviklermodus (Innstillinger → Personvern og sikkerhet) og godkjenn Apple-ID-en under
+Innstillinger → Generelt → VPN og enhetsadministrering. Med gratis Apple-ID må appen installeres på nytt
+hver 7. dag.
+
+**Bygg selv (Mac med ny nok Xcode):** `brew install xcodegen && cd ios && xcodegen && open CarEQ.xcodeproj`.
+
+**Swift Playgrounds:** `python3 tools/make_single.py` lager én fil som kan limes inn i en ny app.
+Merk: Swift Playground 4.7 på iPadOS 27 har en kjent feil («Prewarm failed … CurrentUser.txt») som
+stopper apper med kamera/mikrofon – bruk .ipa-filen inntil Apple retter det.
+
+Opptak (WAV) og romskanninger kan deles ut av appen under **Eksport** og analyseres med Python-verktøyet.
+
+## RoomEQ – stua (eksperimentelt)
+
+Slås på i appen under **Eksperimentelt → Stue (RoomEQ)**. På Linux: `python/roomeq.py`.
+
+Profil `powernode2` bruker BluOS sine bass/diskant-kontroller (−6…+6 dB, trinn 0,5). Målkurven er slakere
+enn i bil (+3 dB bass, −0,8 dB/okt), og ingenting under 45 Hz løftes (høyttalerne ruller av der uten
+subwoofer). **Før du måler:** slå på *Tone Controls* i BluOS med bass og diskant på 0 – bryteren senker
+nivået ca. 6 dB, så referansen må tas med den påslått. Powernode 2 har ikke AirPlay 2; spill sweepen over
+Bluetooth eller fra USB/musikkbiblioteket.
+
+```bash
+python3 python/roomeq.py room --dims 6.0 4.2 2.5 --speaker-wall 0.6 --side-wall 0.9 --listener-wall 1.0
+python3 python/roomeq.py compare --cal 90deg.txt \
+    --setup "Vegg 0,25 m" a1.wav a2.wav a3.wav --setup "Vegg 0,6 m" b1.wav b2.wav b3.wav
+python3 python/roomeq.py fit --cal 90deg.txt --reference ref.wav --band bass6.wav diskant6.wav \
+    --positions a1.wav a2.wav a3.wav a4.wav a5.wav
+python3 python/roomeq.py scan rom_siste.json            # romskanning eksportert fra appen
+```
+`compare` rangerer etter det EQ-en *ikke* kan rette: ujevn bass (45–300 Hz) og dype hakk.
+
+**LiDAR-skanning** (iPhone/iPad Pro): Apples RoomPlan gir vegger, åpninger, dører, vinduer og møbler; på
+plantegningen drar du høyttalerne (V, H) og lytteplassen (●) på plass. Åpne løsninger håndteres: en retning
+regnes som åpen når en åpning treffes først eller ingen vegg finnes innen 15 m; vegger lenger unna enn 4 m
+gir ingen merkbar veggrefleks. Appen varsler om asymmetri (vegg på én side, åpent på den andre).
 
 ## Sikkerhet (offentlig repo)
 
@@ -34,87 +115,5 @@ Ingen inngrep i bilen, ingen innkjøp. Virker for alle lydkilder, også Teslas e
 
 ## Bygging i skyen
 
-GitHub Actions (`.github/workflows/bygg.yml`) kjører sjekken, Python-testene og bygger en usignert
-`CarEQ.ipa` på macOS. Last den ned fra byggets «Artifacts» og installer med Sideloadly.
-
-## Teste nå
-
-- **iPad (Swift Playgrounds):** `build/CarEQ.swiftpm` – se `build/LESMEG_iPad.txt`. Lages på nytt med `python3 tools/make_swiftpm.py` etter endringer i Swift-koden.
-- **Bazzite/Linux:** se [BAZZITE.md](BAZZITE.md) (distrobox + `tools/opptak.sh`).
-- **Kalibreringsfil:** bruk UMIK-1-filen for **90°** når mikrofonen peker mot taket.
-
-## Kom i gang – Linux (nå)
-
-```bash
-pip install numpy scipy matplotlib
-python3 python/careq.py sweep sweep.wav                    # legg på USB-pinne, spill i bilen
-python3 python/careq.py sweep left.wav --channel left      # for balansesjekk
-python3 python/careq.py sweep right.wav --channel right
-# Ta opp med UMIK-1 på laptop, 48 kHz, f.eks.:
-arecord -D plughw:CARD=U18dB -f S24_3LE -r 48000 -c 2 -d 15 pos1.wav
-python3 python/careq.py fit --car tesla-premium --cal 7xxxxxx.txt \
-    --reference ref.wav --band bass.wav lowmid.wav mid.wav highmid.wav treble.wav \
-    --positions pos1.wav pos2.wav pos3.wav pos4.wav pos5.wav --plot resultat.png
-```
-Opptaket kan startes når som helst før sporet; appen finner sweepen selv.
-
-## Kom i gang – iPhone
-
-```bash
-brew install xcodegen
-cd ios && xcodegen && open CarEQ.xcodeproj
-```
-Velg ditt Apple-team under Signing, koble til iPhonen og kjør. Gratis Apple-ID holder
-(appen må da signeres på nytt hver 7. dag). Opptakene lagres som WAV i Filer-appen
-(På min iPhone → CarEQ → opptak), så de kan analyseres på nytt med Python-verktøyet.
-
-## Stue: Bluesound Powernode 2
-
-Profil `powernode2` bruker BluOS sine bass/diskant-kontroller (-6 til +6 dB, trinn 0,5).
-Målkurven er slakere enn i bil (+3 dB bass, -0,8 dB/okt), og ingenting under 45 Hz løftes
-(høyttalerne ruller av der uten subwoofer).
-
-**Før du måler:** slå på *Tone Controls* i BluOS med bass og diskant på 0. Bryteren senker nivået
-ca. 6 dB og kan endre grunnkurven, så referansen må tas med den påslått.
-Spill sweepen via Bluetooth fra iPhonen til Powernode-en, eller legg `sweep.wav` på en USB-pinne i Powernode-en.
-
-```bash
-# 1) Startråd ut fra rommål (lengde bredde høyde) og avstander
-python3 python/careq.py room --dims 6.0 4.2 2.5 --speaker-wall 0.6 --side-wall 0.9 --listener-wall 1.0
-# 2) Sammenlign plasseringer: 3–5 opptak rundt hodet per oppsett, bass/diskant på 0
-python3 python/careq.py compare --cal cal.txt \
-    --setup "Vegg 0,25 m" a1.wav a2.wav a3.wav \
-    --setup "Vegg 0,6 m"  b1.wav b2.wav b3.wav
-# 3) Beste oppsett: lær tonekontrollene og beregn innstillinger
-python3 python/careq.py fit --car powernode2 --cal cal.txt --reference ref.wav \
-    --band bass6.wav diskant6.wav --positions a1.wav a2.wav a3.wav a4.wav a5.wav
-```
-`compare` rangerer etter det EQ-en *ikke* kan rette: ujevn bass (45–300 Hz) og dype hakk.
-I appen finnes det samme under «Plassering» når profilen «Stue: Bluesound Powernode 2» er valgt.
-
-### Romskanning med LiDAR (iPhone Pro)
-
-Under «Plassering» i stueprofilen: **Skann rommet** bruker Apples RoomPlan og gir vegger, åpninger,
-dører, vinduer og møbler. Deretter åpnes en plantegning der du drar **V**, **H** (høyttalerne) og
-**●** (hodet ditt) på plass. Appen regner ut avstand til vegg bak og ved siden, rommål gjennom
-lytteplassen, stereotrekanten og gir råd. **Bruk mål** fyller inn feltene i stueprofilen.
-
-Åpne løsninger: en retning regnes som *åpen* når strålen fra høyttaleren/lytteren treffer en åpning
-(eller åpen dør) først, eller ingen vegg innen 15 m. Vegger lenger unna enn 4 m regnes som «langt unna»
-(veggrefleksen havner under 21 Hz). Åpne retninger gir ingen rom-modus og ingen veggrefleks, og appen
-varsler om asymmetri (vegg på én side, åpent på den andre). Ta med hele det åpne området når du skanner.
-
-Skanningen lagres også som `rom_*.json` i Filer-appen og kan analyseres på Linux:
-```bash
-python3 python/roomscan.py rom_siste.json                 # bruker markørene fra appen
-python3 python/roomscan.py rom.json --listener 2.1 3.0    # prøv en annen lytteplass
-```
-
-## Måleprosedyre (kort)
-
-1. Bilen parkert, stille omgivelser, klima av, dører lukket. Volum fast (ca. 70–80 dB i førersetet) – **ikke endre volumet underveis**.
-2. Alle EQ-bånd på 0, balanse/fader midtstilt, surround/immersive av.
-3. **Lær EQ-en:** mikrofonen fast ved hodestøtten. Mål referanse (alt 0), deretter ett bånd om gangen på maks.
-4. **Posisjoner:** 5–8 målinger med flat EQ, mikrofonen spredt ca. ±15 cm rundt hodet, pekende mot taket.
-5. Les av anbefalte verdier, still dem inn i bilen, mål 3 ganger til for å verifisere.
-6. (Valgfritt) balanse: venstre/høyre-sweep, juster balansen til forskjellen er under 1 dB.
+`.github/workflows/bygg.yml` kjører sikkerhetssjekken, alle Python-testene og bygger appen med Xcode på
+macOS (med varsel om tunge Swift-uttrykk). Arbeidsreglene for endringer står i [CLAUDE.md](CLAUDE.md).

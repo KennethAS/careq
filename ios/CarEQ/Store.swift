@@ -1,9 +1,10 @@
 import Foundation
-import CarEQCore
+import EQCore
+import RoomEQ
 
 /// All tilstand for én bil. Lagres i Dokumenter/<bil>.json slik at man kan måle over flere økter.
 struct CarSession: Codable {
-    var profile: CarProfile
+    var profile: EQProfile
     var reference: [Double]?          // flat EQ, fast mikrofonplass
     var bandValueUsed: [Double?] = [] // glidebryterverdi brukt ved båndmåling
     var positions: [[Double]] = []    // flat EQ, flere plasser rundt hodet
@@ -32,7 +33,18 @@ struct Setup: Codable, Identifiable, Hashable {
 
 @MainActor
 final class Store: ObservableObject {
-    @Published var carKey: String = CarProfile.all[0].key { didSet { load() } }
+    @Published var carKey: String = EQProfile.cars[0].key { didSet { load() } }
+    /// RoomEQ (stue) er eksperimentelt og skjult til det slås på. Lagres mellom oppstarter.
+    @Published var showRoom: Bool = UserDefaults.standard.bool(forKey: "visStue") {
+        didSet {
+            UserDefaults.standard.set(showRoom, forKey: "visStue")
+            if !showRoom && session.profile.room { carKey = EQProfile.cars[0].key }
+        }
+    }
+
+    /// Profilene som vises: bilene alltid, stua bare når RoomEQ er slått på.
+    var availableProfiles: [EQProfile] { EQProfile.cars + (showRoom ? EQProfile.rooms : []) }
+    static var allProfiles: [EQProfile] { EQProfile.cars + EQProfile.rooms }
     @Published var session: CarSession { didSet { save() } }  // lagres ved hver endring
     @Published var calibration: [Double]? = nil
     @Published var calibrationName: String? = nil
@@ -43,7 +55,12 @@ final class Store: ObservableObject {
     private let audio = AudioIO()
 
     init() {
-        session = CarSession(profile: CarProfile.all[0])
+        session = CarSession(profile: EQProfile.cars[0])
+        // Fortsett med sist brukte profil (en stueprofil bare hvis RoomEQ er slått på)
+        if let last = UserDefaults.standard.string(forKey: "sisteProfil"),
+           Self.allProfiles.contains(where: { $0.key == last && (!$0.room || showRoom) }) {
+            carKey = last
+        }
         load()
         if let data = try? Data(contentsOf: Self.docs.appendingPathComponent("kalibrering.txt")),
            let text = String(data: data, encoding: .utf8) {
@@ -59,7 +76,7 @@ final class Store: ObservableObject {
         if let d = try? Data(contentsOf: sessionURL), let s = try? JSONDecoder().decode(CarSession.self, from: d) {
             session = s
         } else {
-            let p = CarProfile.all.first { $0.key == carKey }!
+            let p = Self.allProfiles.first { $0.key == carKey } ?? EQProfile.cars[0]
             session = CarSession(profile: p)
             session.bassBoost = p.bassDefault
             session.tilt = p.tiltDefault
@@ -70,6 +87,7 @@ final class Store: ObservableObject {
     }
 
     func save() {
+        UserDefaults.standard.set(carKey, forKey: "sisteProfil")
         if let d = try? JSONEncoder().encode(session) { try? d.write(to: sessionURL) }
     }
 

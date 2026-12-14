@@ -11,16 +11,16 @@ import pathlib
 import re
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-CORE = ROOT / "swift" / "CarEQCore" / "Sources" / "CarEQCore"
+CORE_DIRS = [ROOT / "swift" / "EQKit" / "Sources" / "EQCore", ROOT / "swift" / "EQKit" / "Sources" / "RoomEQ"]
 APP = ROOT / "ios" / "CarEQ"
 OUT = ROOT / "build"
 
-files = sorted(CORE.glob("*.swift")) + [p for p in sorted(APP.glob("*.swift")) if p.name != "CarEQApp.swift"]
+files = [f for d in CORE_DIRS for f in sorted(d.glob("*.swift"))] + [p for p in sorted(APP.glob("*.swift")) if p.name != "CarEQApp.swift"]
 imports, bodies = [], []
 for f in files:
     text = f.read_text(encoding="utf-8")
     for m in re.findall(r"^import (\w+)\s*$", text, flags=re.M):
-        if m != "CarEQCore" and m not in imports:
+        if m not in ("EQCore", "RoomEQ") and m not in imports:
             imports.append(m)
     body = re.sub(r"^import \w+\s*\n", "", text, flags=re.M).strip()
     bodies.append(f"// MARK: - ===== {f.name} =====\n\n{body}\n")

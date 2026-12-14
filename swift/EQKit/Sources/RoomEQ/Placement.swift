@@ -1,4 +1,5 @@
 import Foundation
+import EQCore
 
 /// Plasseringsverktøy for stue. Samme algoritme som careq.py (placement_score, room_modes).
 public struct PlacementScore: Codable, Hashable {
@@ -14,7 +15,7 @@ public struct PlacementScore: Codable, Hashable {
 public enum Placement {
     public static let speedOfSound = 343.0
 
-    public static func score(positions: [[Double]], profile: CarProfile, target: [Double],
+    public static func score(positions: [[Double]], profile: EQProfile, target: [Double],
                              hi: Double = 300) -> PlacementScore {
         let F = EQConst.freqs
         let lo = profile.fitLo

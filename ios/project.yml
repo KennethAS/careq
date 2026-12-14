@@ -5,8 +5,8 @@ options:
   deploymentTarget:
     iOS: "17.0"
 packages:
-  CarEQCore:
-    path: ../swift/CarEQCore
+  EQKit:
+    path: ../swift/EQKit
 targets:
   CarEQ:
     type: application
@@ -14,7 +14,10 @@ targets:
     sources: [CarEQ]
     scheme: {}          # delt scheme, så xcodebuild i GitHub Actions finner det
     dependencies:
-      - package: CarEQCore
+      - package: EQKit
+        product: EQCore
+      - package: EQKit
+        product: RoomEQ
     settings:
       base:
         SWIFT_VERSION: "5.0"

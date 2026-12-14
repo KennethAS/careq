@@ -1,25 +1,26 @@
 import Foundation
-import CarEQCore
+import EQCore
+import RoomEQ
 
 // Minimal Linux/macOS-CLI over samme kjerne som iPhone-appen.
-//   careq-cli sweep out.wav [both|left|right]
-//   careq-cli fit <tesla-premium|egolf|powernode2> [--cal cal.txt] pos1.wav pos2.wav ...
+//   eq-cli sweep out.wav [both|left|right]
+//   eq-cli fit <tesla-premium|egolf|powernode2> [--cal cal.txt] pos1.wav pos2.wav ...
 // (Full funksjonalitet med båndmåling finnes i python/careq.py.)
 
 let args = Array(CommandLine.arguments.dropFirst())
 func die(_ s: String) -> Never { FileHandle.standardError.write((s + "\n").data(using: .utf8)!); exit(1) }
 
-guard let cmd = args.first else { die("Bruk: careq-cli sweep|fit ...") }
+guard let cmd = args.first else { die("Bruk: eq-cli sweep|fit ...") }
 switch cmd {
 case "sweep":
-    guard args.count >= 2 else { die("careq-cli sweep out.wav [both|left|right]") }
+    guard args.count >= 2 else { die("eq-cli sweep out.wav [both|left|right]") }
     let ch = Sweep.Channel(rawValue: args.count > 2 ? args[2] : "both") ?? .both
     let (l, r) = Sweep.playback(ch)
     try WAV.write(URL(fileURLWithPath: args[1]), channels: [l, r])
     print("Skrev \(args[1])")
 case "fit":
-    guard args.count >= 3, let prof = CarProfile.all.first(where: { $0.key == args[1] }) else {
-        die("careq-cli fit <tesla-premium|egolf|powernode2> [--cal fil] opptak.wav ...")
+    guard args.count >= 3, let prof = (EQProfile.cars + EQProfile.rooms).first(where: { $0.key == args[1] }) else {
+        die("eq-cli fit <tesla-premium|egolf|powernode2> [--cal fil] opptak.wav ...")
     }
     var rest = Array(args.dropFirst(2))
     var cal: [Double]?

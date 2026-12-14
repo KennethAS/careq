@@ -1,5 +1,7 @@
 # CarEQ på Bazzite (Linux)
 
+Bilen (CarEQ, `python/careq.py`) er hovedsaken. Stua (RoomEQ, `python/roomeq.py`) er eksperimentell.
+
 Bazzite er et «atomisk» system, så Python-pakkene legges i en distrobox. Opptak gjøres på verten med
 PipeWire (`pw-record`), siden PipeWire eier lydkortene.
 
@@ -51,33 +53,7 @@ distrobox enter careq -- python3 python/careq.py sweep right.wav --channel right
 ```
 Legg dem på en USB-pinne (FAT32) for bilen eller Powernode-en.
 
-## Stua (Powernode 2)
-
-PC-en kan spille sweepen selv over Bluetooth til Powernode-en mens den tar opp (`--play`),
-eller du spiller filen fra USB-pinnen i BluOS-appen og bruker vanlig opptak.
-
-```bash
-# 0) Tone Controls PÅ i BluOS, bass og diskant 0. Fast volum.
-# 1) Råd ut fra rommål
-distrobox enter careq -- python3 python/careq.py room --dims 6.0 4.2 2.5 --speaker-wall 0.6 --side-wall 0.9 --listener-wall 1.0
-# 2) Sammenlign plasseringer (3–5 punkter per oppsett)
-tools/opptak.sh a1 15 --play sweep.wav ; tools/opptak.sh a2 15 --play sweep.wav ; tools/opptak.sh a3 15 --play sweep.wav
-#    … flytt høyttalere/sofa …
-tools/opptak.sh b1 15 --play sweep.wav ; tools/opptak.sh b2 15 --play sweep.wav ; tools/opptak.sh b3 15 --play sweep.wav
-distrobox enter careq -- python3 python/careq.py compare --cal 90deg.txt \
-    --setup "Oppsett A" opptak/a1.wav opptak/a2.wav opptak/a3.wav \
-    --setup "Oppsett B" opptak/b1.wav opptak/b2.wav opptak/b3.wav
-# 3) Lær tonekontrollene (mikrofonen helt i ro): ref = 0/0, bass = bass +6, diskant = diskant +6
-tools/opptak.sh ref 15 --play sweep.wav
-tools/opptak.sh bass6 15 --play sweep.wav      # bass på +6, diskant 0
-tools/opptak.sh diskant6 15 --play sweep.wav   # bass 0, diskant +6
-# 4) Beregn (bruk posisjonsopptakene fra beste oppsett)
-distrobox enter careq -- python3 python/careq.py fit --car powernode2 --cal 90deg.txt \
-    --reference opptak/ref.wav --band opptak/bass6.wav opptak/diskant6.wav \
-    --positions opptak/a1.wav opptak/a2.wav opptak/a3.wav --plot stue.png
-```
-
-## Bilen
+## Bilen – CarEQ (hovedsak)
 
 Bilen spiller fra USB-pinnen; start sporet når skriptet sier fra (eller rett før).
 
@@ -94,10 +70,36 @@ distrobox enter careq -- python3 python/careq.py fit --car tesla-premium --cal 9
 ```
 `--range` = glidebryterens min, maks og trinn slik bilen faktisk viser dem.
 
-## Romskanning fra iPad
+## Stua – RoomEQ (eksperimentelt, Powernode 2)
+
+PC-en kan spille sweepen selv over Bluetooth til Powernode-en mens den tar opp (`--play`),
+eller du spiller filen fra USB-pinnen i BluOS-appen og bruker vanlig opptak.
+
+```bash
+# 0) Tone Controls PÅ i BluOS, bass og diskant 0. Fast volum.
+# 1) Råd ut fra rommål
+distrobox enter careq -- python3 python/roomeq.py room --dims 6.0 4.2 2.5 --speaker-wall 0.6 --side-wall 0.9 --listener-wall 1.0
+# 2) Sammenlign plasseringer (3–5 punkter per oppsett)
+tools/opptak.sh a1 15 --play sweep.wav ; tools/opptak.sh a2 15 --play sweep.wav ; tools/opptak.sh a3 15 --play sweep.wav
+#    … flytt høyttalere/sofa …
+tools/opptak.sh b1 15 --play sweep.wav ; tools/opptak.sh b2 15 --play sweep.wav ; tools/opptak.sh b3 15 --play sweep.wav
+distrobox enter careq -- python3 python/roomeq.py compare --cal 90deg.txt \
+    --setup "Oppsett A" opptak/a1.wav opptak/a2.wav opptak/a3.wav \
+    --setup "Oppsett B" opptak/b1.wav opptak/b2.wav opptak/b3.wav
+# 3) Lær tonekontrollene (mikrofonen helt i ro): ref = 0/0, bass = bass +6, diskant = diskant +6
+tools/opptak.sh ref 15 --play sweep.wav
+tools/opptak.sh bass6 15 --play sweep.wav      # bass på +6, diskant 0
+tools/opptak.sh diskant6 15 --play sweep.wav   # bass 0, diskant +6
+# 4) Beregn (bruk posisjonsopptakene fra beste oppsett)
+distrobox enter careq -- python3 python/roomeq.py fit --cal 90deg.txt \
+    --reference opptak/ref.wav --band opptak/bass6.wav opptak/diskant6.wav \
+    --positions opptak/a1.wav opptak/a2.wav opptak/a3.wav --plot stue.png
+```
+
+### Romskanning fra appen
 
 Del `rom_siste.json` fra appen (Eksport) til PC-en og kjør
-`distrobox enter careq -- python3 python/roomscan.py rom_siste.json`.
+`distrobox enter careq -- python3 python/roomeq.py scan rom_siste.json`.
 
 ## Feilsøking
 

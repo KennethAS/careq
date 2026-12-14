@@ -1,7 +1,8 @@
 import SwiftUI
 import Charts
 import UniformTypeIdentifiers
-import CarEQCore
+import EQCore
+import RoomEQ
 
 struct ContentView: View {
     @StateObject private var store = Store()
@@ -16,7 +17,7 @@ struct ContentView: View {
         NavigationStack {
             Form {
                 setupSection
-                if store.session.profile.room { placementSection }
+                if store.session.profile.room && store.showRoom { placementSection }
                 bandSection
                 positionSection
                 resultSection
@@ -33,7 +34,13 @@ struct ContentView: View {
                     Text("WAV-opptak og rom-JSON kan analyseres med Python-verktøyet på Linux. Velg «Arkiver i Filer» eller AirDrop.")
                 }
                 Section {
-                    Button("Slett alle målinger for denne bilen", role: .destructive) { store.resetCar() }
+                    Button(store.session.profile.room ? "Slett alle målinger for stua" : "Slett alle målinger for denne bilen",
+                           role: .destructive) { store.resetCar() }
+                }
+                Section {
+                    Toggle("Stue (RoomEQ, eksperimentelt)", isOn: $store.showRoom)
+                } header: { Text("Eksperimentelt") } footer: {
+                    Text("Viser stueprofilen (Bluesound Powernode 2), plasseringsverktøy og LiDAR-skanning. CarEQ for bilene er hovedsaken; stuedelen er ikke ferdig utviklet.")
                 }
             }
             .navigationTitle("CarEQ")
@@ -79,7 +86,7 @@ struct ContentView: View {
     private var setupSection: some View {
         Section {
             Picker("Profil", selection: $store.carKey) {
-                ForEach(CarProfile.all) { Text($0.title).tag($0.key) }
+                ForEach(store.availableProfiles) { Text($0.title).tag($0.key) }
             }
             HStack {
                 Text("Glidebryter")

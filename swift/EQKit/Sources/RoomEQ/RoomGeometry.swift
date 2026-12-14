@@ -1,4 +1,5 @@
 import Foundation
+import EQCore
 
 /// Romskanning sett ovenfra (meter). Samme format og algoritme som python/roomscan.py.
 /// Ingen Apple-avhengigheter: RoomPlan-konverteringen ligger i appen.

@@ -22,7 +22,6 @@ from __future__ import annotations
 import argparse
 import json
 import math
-import sys
 
 C = 343.0
 OPEN_RANGE = 15.0     # ingen vegg innen dette i en retning = åpen

@@ -1,5 +1,6 @@
 import SwiftUI
-import CarEQCore
+import EQCore
+import RoomEQ
 
 /// Plantegning fra skanningen. Dra V, H og lytteren (●) dit de står; analysen oppdateres fortløpende.
 struct FloorPlanView: View {

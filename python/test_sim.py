@@ -14,7 +14,8 @@ import tempfile
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(__file__))
-import careq as C
+import careq
+import eqcore as C
 
 rng = np.random.default_rng(1)
 
@@ -92,7 +93,7 @@ def simulate_recording(extra_db_fn, position_jitter=0.0, delay_s=0.25):
 
 def main():
     tmp = tempfile.mkdtemp()
-    prof = C.profiles()["tesla-premium"]
+    prof = careq.profiles()["tesla-premium"]
     flat = lambda f: 0 * f
 
     # 1) Dekonvolusjon: gjenfinnes bilresponsen med ukjent forsinkelse?
@@ -158,7 +159,7 @@ def main():
     assert ra1 < rb1 * 0.6
 
     # 6) Uten båndmåling (bare gjetninger): hvor mye dårligere?
-    prof2 = C.profiles()["tesla-premium"]
+    prof2 = careq.profiles()["tesla-premium"]
     shapes2 = [C.band_shape(prof2, b) for b in prof2.bands]
     res2 = C.fit_eq(measured, tgt, shapes2, prof2.vmin, prof2.vmax, prof2.step)
     after2_pos = [C.response_db(simulate_recording(lambda f: true_eq_db(f, res2["steps"]), position_jitter=2.5,
@@ -182,7 +183,7 @@ def main():
         p = os.path.join(tmp, f"pos{i}.wav")
         wavfile.write(p, C.FS, (simulate_recording(flat, 2.5, rng.uniform(0.1, 0.5)) * 2 ** 31).astype(np.int32))
         paths.append(p)
-    C.main(["fit", "--car", "egolf", "--positions", *paths, "--cal", calpath,
+    careq.main(["fit", "--car", "egolf", "--positions", *paths, "--cal", calpath,
             "--plot", os.path.join(tmp, "plot.png"), "--json", os.path.join(tmp, "res.json")])
 
     # Lagre figur av simulert Tesla-resultat for dokumentasjonen

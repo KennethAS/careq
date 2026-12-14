@@ -1,6 +1,7 @@
 import SwiftUI
 import RoomPlan
-import CarEQCore
+import EQCore
+import RoomEQ
 
 // MARK: - RoomPlan -> RoomScan (plan sett ovenfra, x/z i meter)
 

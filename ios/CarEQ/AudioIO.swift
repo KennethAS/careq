@@ -1,5 +1,6 @@
 import AVFoundation
-import CarEQCore
+import EQCore
+import RoomEQ
 
 /// Avspilling av sweep (Bluetooth til bilen) og opptak fra UMIK-1 (USB-C).
 final class AudioIO {

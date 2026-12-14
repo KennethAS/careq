@@ -64,11 +64,17 @@ public struct Band: Codable, Identifiable, Hashable {
     public var guessKind: Biquad.Kind
     public var guessF0: Double
     public var guessQ: Double
-    /// dB per glidebryter-trinn, målt i bilen. nil = bruk gjetning.
+    /// dB per glidebryter-trinn, målt i bilen/rommet. nil = bruk gjetning.
     public var measuredShapePerStep: [Double]?
+
+    public init(name: String, guessKind: Biquad.Kind, guessF0: Double, guessQ: Double,
+                measuredShapePerStep: [Double]? = nil) {
+        self.name = name; self.guessKind = guessKind; self.guessF0 = guessF0; self.guessQ = guessQ
+        self.measuredShapePerStep = measuredShapePerStep
+    }
 }
 
-public struct CarProfile: Codable, Identifiable, Hashable {
+public struct EQProfile: Codable, Identifiable, Hashable {
     public var id: String { key }
     public var key: String
     public var title: String
@@ -81,25 +87,27 @@ public struct CarProfile: Codable, Identifiable, Hashable {
     public var fitLo: Double = EQConst.fitLo
     public var room: Bool = false
 
+    public init(key: String, title: String, vmin: Double, vmax: Double, step: Double, bands: [Band],
+                bassDefault: Double = 6, tiltDefault: Double = 1, fitLo: Double = EQConst.fitLo, room: Bool = false) {
+        self.key = key; self.title = title; self.vmin = vmin; self.vmax = vmax; self.step = step; self.bands = bands
+        self.bassDefault = bassDefault; self.tiltDefault = tiltDefault; self.fitLo = fitLo; self.room = room
+    }
+
+    /// Bilprofiler (CarEQ). Stueprofiler ligger i RoomEQ (EQProfile.rooms).
     /// NB: glidebryterområdene er antatt og må kontrolleres i bilen.
-    public static let all: [CarProfile] = [
-        CarProfile(key: "tesla-premium", title: "Tesla Model Y (premium)", vmin: -6, vmax: 6, step: 0.5, bands: [
+    public static let cars: [EQProfile] = [
+        EQProfile(key: "tesla-premium", title: "Tesla Model Y (premium)", vmin: -6, vmax: 6, step: 0.5, bands: [
             Band(name: "Bass", guessKind: .lowshelf, guessF0: 80, guessQ: 0.7),
             Band(name: "Lav mellomtone", guessKind: .peak, guessF0: 250, guessQ: 0.9),
             Band(name: "Mellomtone", guessKind: .peak, guessF0: 1000, guessQ: 0.9),
             Band(name: "Høy mellomtone", guessKind: .peak, guessF0: 3500, guessQ: 0.9),
             Band(name: "Diskant", guessKind: .highshelf, guessF0: 10000, guessQ: 0.7),
         ]),
-        CarProfile(key: "egolf", title: "VW e-Golf (Discover Pro)", vmin: -9, vmax: 9, step: 1, bands: [
+        EQProfile(key: "egolf", title: "VW e-Golf (Discover Pro)", vmin: -9, vmax: 9, step: 1, bands: [
             Band(name: "Bass", guessKind: .lowshelf, guessF0: 100, guessQ: 0.7),
             Band(name: "Mellomtone", guessKind: .peak, guessF0: 1000, guessQ: 0.5),
             Band(name: "Diskant", guessKind: .highshelf, guessF0: 8000, guessQ: 0.7),
         ]),
-        // BluOS-tonekontroller. Slå på «Tone Controls» (0/0) FØR referansemålingen.
-        CarProfile(key: "powernode2", title: "Stue: Bluesound Powernode 2", vmin: -6, vmax: 6, step: 0.5, bands: [
-            Band(name: "Bass", guessKind: .lowshelf, guessF0: 100, guessQ: 0.7),
-            Band(name: "Diskant", guessKind: .highshelf, guessF0: 6000, guessQ: 0.7),
-        ], bassDefault: 3, tiltDefault: 0.8, fitLo: 45, room: true),
     ]
 
     public func shape(_ b: Band) -> [Double] {

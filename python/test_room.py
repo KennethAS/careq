@@ -10,7 +10,8 @@ import tempfile
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(__file__))
-import careq as C
+import eqcore as C
+import roomeq as R
 import test_sim as T
 
 rng = np.random.default_rng(7)
@@ -50,13 +51,13 @@ def run(room_fn, n=6, steps=None):
 
 
 def main():
-    prof = C.profiles()["powernode2"]
+    prof = R.profiles()["powernode2"]
     tgt = C.target_db(prof.bass_default, prof.tilt_default)
 
     # 1) Plassering: A skal vinne over B
     pa, pb = run(setup_a), run(setup_b)
-    sa = C.placement_score(pa, prof, tgt)
-    sb = C.placement_score(pb, prof, tgt)
+    sa = R.placement_score(pa, prof, tgt)
+    sb = R.placement_score(pb, prof, tgt)
     print(f"[1] A: bass {sa['bass_rms']:.1f} dB, hakk {sa['worst_null']:.1f} dB @ {sa['worst_null_hz']:.0f} Hz")
     print(f"    B: bass {sb['bass_rms']:.1f} dB, hakk {sb['worst_null']:.1f} dB @ {sb['worst_null_hz']:.0f} Hz")
     assert sa["bass_rms"] < sb["bass_rms"]
@@ -99,7 +100,7 @@ def main():
             wavfile.write(p, C.FS, (T.simulate_recording(lambda f: 0 * f, 1.5, 0.2) * 2 ** 31).astype(np.int32))
             files.append(p)
         args += ["--setup", name, *files]
-    C.main(["compare", *args])
+    R.main(["compare", *args])
     print("Alle stuetester OK")
 
 

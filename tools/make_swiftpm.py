@@ -11,7 +11,7 @@ import shutil
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUT = ROOT / "build" / "CarEQ.swiftpm"
-CORE = ROOT / "swift" / "CarEQCore" / "Sources" / "CarEQCore"
+CORE_DIRS = [ROOT / "swift" / "EQKit" / "Sources" / "EQCore", ROOT / "swift" / "EQKit" / "Sources" / "RoomEQ"]
 APP = ROOT / "ios" / "CarEQ"
 
 PACKAGE = '''// swift-tools-version: 5.9
@@ -77,9 +77,9 @@ def main():
     # Utenfor .swiftpm-mappen: Playgrounds klager på ukjente filer i app-modulen
     (OUT.parent / "LESMEG_iPad.txt").write_text(README, encoding="utf-8")
     n = 0
-    for src in sorted(CORE.glob("*.swift")) + sorted(APP.glob("*.swift")):
+    for src in [f for d in CORE_DIRS for f in sorted(d.glob("*.swift"))] + sorted(APP.glob("*.swift")):
         text = src.read_text(encoding="utf-8")
-        text = re.sub(r"^import CarEQCore\s*\n", "", text, flags=re.M)
+        text = re.sub(r"^import (EQCore|RoomEQ)\s*\n", "", text, flags=re.M)
         (OUT / src.name).write_text(text, encoding="utf-8")
         n += 1
     names = [p.name for p in OUT.glob("*.swift") if p.name != "Package.swift"]
