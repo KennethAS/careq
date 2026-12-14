@@ -1,0 +1,230 @@
+import Foundation
+import CarEQCore
+
+/// All tilstand for én bil. Lagres i Dokumenter/<bil>.json slik at man kan måle over flere økter.
+struct CarSession: Codable {
+    var profile: CarProfile
+    var reference: [Double]?          // flat EQ, fast mikrofonplass
+    var bandValueUsed: [Double?] = [] // glidebryterverdi brukt ved båndmåling
+    var positions: [[Double]] = []    // flat EQ, flere plasser rundt hodet
+    var verification: [[Double]] = [] // med anbefalt EQ
+    var left: [Double]?
+    var right: [Double]?
+    var bassBoost: Double = 6
+    var tilt: Double = 1
+    // Stue
+    var setups: [Setup] = []
+    var roomLength: Double?
+    var roomWidth: Double?
+    var roomHeight: Double?
+    var speakerWall: Double?
+    var sideWall: Double?
+    var listenerWall: Double?
+    var scan: RoomScan?               // LiDAR-skanning (RoomPlan) med markører
+}
+
+/// Ett plasseringsoppsett (stue): navn + målinger med flat EQ.
+struct Setup: Codable, Identifiable, Hashable {
+    var id = UUID()
+    var name: String
+    var positions: [[Double]] = []
+}
+
+@MainActor
+final class Store: ObservableObject {
+    @Published var carKey: String = CarProfile.all[0].key { didSet { load() } }
+    @Published var session: CarSession { didSet { save() } }  // lagres ved hver endring
+    @Published var calibration: [Double]? = nil
+    @Published var calibrationName: String? = nil
+    @Published var mode: AudioIO.Mode = .phoneBluetooth
+    @Published var busy: String? = nil
+    @Published var message: String? = nil
+
+    private let audio = AudioIO()
+
+    init() {
+        session = CarSession(profile: CarProfile.all[0])
+        load()
+        if let data = try? Data(contentsOf: Self.docs.appendingPathComponent("kalibrering.txt")),
+           let text = String(data: data, encoding: .utf8) {
+            calibration = try? Calibration.parse(text)
+            calibrationName = UserDefaults.standard.string(forKey: "calName")
+        }
+    }
+
+    static var docs: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0] }
+    private var sessionURL: URL { Self.docs.appendingPathComponent("\(carKey).json") }
+
+    func load() {
+        if let d = try? Data(contentsOf: sessionURL), let s = try? JSONDecoder().decode(CarSession.self, from: d) {
+            session = s
+        } else {
+            let p = CarProfile.all.first { $0.key == carKey }!
+            session = CarSession(profile: p)
+            session.bassBoost = p.bassDefault
+            session.tilt = p.tiltDefault
+        }
+        if session.bandValueUsed.count != session.profile.bands.count {
+            session.bandValueUsed = Array(repeating: nil, count: session.profile.bands.count)
+        }
+    }
+
+    func save() {
+        if let d = try? JSONEncoder().encode(session) { try? d.write(to: sessionURL) }
+    }
+
+    func resetCar() {
+        try? FileManager.default.removeItem(at: sessionURL)
+        load()
+    }
+
+    func importCalibration(_ url: URL) {
+        let ok = url.startAccessingSecurityScopedResource()
+        defer { if ok { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let text = try String(contentsOf: url, encoding: .utf8)
+            calibration = try Calibration.parse(text)
+            calibrationName = url.lastPathComponent
+            try text.write(to: Self.docs.appendingPathComponent("kalibrering.txt"), atomically: true, encoding: .utf8)
+            UserDefaults.standard.set(url.lastPathComponent, forKey: "calName")
+        } catch { message = error.localizedDescription }
+    }
+
+    /// Lager sweep-filer som kan legges på en USB-pinne til bilen.
+    func exportSweepFiles() -> [URL] {
+        Sweep.Channel.allCases.compactMap { ch in
+            let url = Self.docs.appendingPathComponent("careq-sweep-\(ch.rawValue).wav")
+            let (l, r) = Sweep.playback(ch)
+            return (try? WAV.write(url, channels: [l, r])) != nil ? url : nil
+        }
+    }
+
+    // MARK: måling
+
+    enum Kind { case reference, band(Int), position, verification, left, right, setup(String) }
+
+    func measure(_ kind: Kind, label: String) async {
+        busy = label
+        defer { busy = nil }
+        let channel: Sweep.Channel = { if case .left = kind { return .left }; if case .right = kind { return .right }; return .both }()
+        let seconds = mode == .phoneBluetooth ? Sweep.totalSeconds + 1.5 : 25
+        do {
+            let rec = try await audio.measure(mode: mode, channel: channel, recordSeconds: seconds)
+            saveRaw(rec, label: label)
+            var db = Analysis.responseDB(rec)
+            if let c = calibration { db = zip(db, c).map { $0 - $1 } }
+            switch kind {
+            case .reference: session.reference = db
+            case .band(let k):
+                guard let ref = session.reference else { message = "Mål referansen først."; return }
+                let v = session.profile.vmax
+                let diff = zip(Analysis.smooth(db, fraction: 6), Analysis.smooth(ref, fraction: 6)).map { $0 - $1 }
+                let steps = v / session.profile.step
+                session.profile.bands[k].measuredShapePerStep = diff.map { $0 / steps }
+                session.bandValueUsed[k] = v
+            case .position: session.positions.append(db)
+            case .verification: session.verification.append(db)
+            case .left: session.left = db
+            case .right: session.right = db
+            case .setup(let name):
+                if let i = session.setups.firstIndex(where: { $0.name == name }) {
+                    session.setups[i].positions.append(db)
+                } else {
+                    session.setups.append(Setup(name: name, positions: [db]))
+                }
+            }
+            save()
+        } catch {
+            message = error.localizedDescription
+        }
+    }
+
+    /// Opptak (WAV), skanninger og økter som kan deles ut av appen.
+    var exportFiles: [URL] {
+        let fm = FileManager.default
+        let rec = (try? fm.contentsOfDirectory(at: Self.docs.appendingPathComponent("opptak"), includingPropertiesForKeys: nil)) ?? []
+        let top = (try? fm.contentsOfDirectory(at: Self.docs, includingPropertiesForKeys: nil)) ?? []
+        return (rec.filter { $0.pathExtension == "wav" } + top.filter { $0.pathExtension == "json" })
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
+
+    private func saveRaw(_ x: [Double], label: String) {
+        let dir = Self.docs.appendingPathComponent("opptak", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+        let safe = label.replacingOccurrences(of: " ", with: "_")
+        try? WAV.write(dir.appendingPathComponent("\(carKey)_\(safe)_\(stamp).wav"), channels: [x.map(Float.init)])
+    }
+
+    // MARK: resultat
+
+    var target: [Double] { Target.db(bassBoost: session.bassBoost, tiltPerOct: session.tilt) }
+
+    var measured: [Double]? {
+        session.positions.isEmpty ? nil : Analysis.smooth(Analysis.powerAverage(session.positions), fraction: 3)
+    }
+
+    var verified: [Double]? {
+        session.verification.isEmpty ? nil : Analysis.smooth(Analysis.powerAverage(session.verification), fraction: 3)
+    }
+
+    var result: FitResult? {
+        guard let m = measured else { return nil }
+        let p = session.profile
+        return Fitter.fit(measured: m, target: target, shapes: p.bands.map(p.shape),
+                          vmin: p.vmin, vmax: p.vmax, step: p.step, lo: p.fitLo)
+    }
+
+    /// Oppsett sortert fra best til dårligst.
+    var rankedSetups: [(Setup, PlacementScore)] {
+        session.setups.filter { !$0.positions.isEmpty }
+            .map { ($0, Placement.score(positions: $0.positions, profile: session.profile, target: target)) }
+            .sorted { $0.1.bassRMS < $1.1.bassRMS }
+    }
+
+    /// Lagrer skanningen og lager en kopi i Dokumenter (kan analyseres med python/roomscan.py).
+    func setScan(_ scan: RoomScan) {
+        session.scan = scan
+        let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+        if let d = try? JSONEncoder().encode(scan) {
+            try? d.write(to: Self.docs.appendingPathComponent("rom_\(stamp).json"))
+        }
+    }
+
+    /// Fyller inn rommål og veggavstander fra plantegningen. Åpne retninger blir tomme.
+    func applyRoom(_ r: RoomGeometry.Result) {
+        func near(_ hits: [RoomGeometry.Hit]) -> Double? {
+            let w = hits.filter { $0.kind == .wall }.map(\.distance)
+            return w.isEmpty ? nil : w.reduce(0.0, +) / Double(w.count)
+        }
+        session.roomLength = r.length.size
+        session.roomWidth = r.width.size
+        session.roomHeight = r.height
+        session.speakerWall = near([r.leftFront, r.rightFront])
+        session.sideWall = near([r.leftSide, r.rightSide])
+        session.listenerWall = near([r.listenerBack])
+        if let s = session.scan { try? JSONEncoder().encode(s).write(to: Self.docs.appendingPathComponent("rom_siste.json")) }
+    }
+
+    var roomAdvice: [String] {
+        if let scan = session.scan { return RoomGeometry.analyze(scan).advice }
+        guard let l = session.roomLength, let w = session.roomWidth, let h = session.roomHeight,
+              l > 0, w > 0, h > 0 else { return [] }
+        return Placement.advice(length: l, width: w, height: h, speakerWall: session.speakerWall,
+                                sideWall: session.sideWall, listenerWall: session.listenerWall)
+    }
+
+    var balance: Double? {
+        guard let l = session.left, let r = session.right else { return nil }
+        return Analysis.balanceDB(left: Analysis.smooth(l, fraction: 3), right: Analysis.smooth(r, fraction: 3))
+    }
+
+    /// RMS-avvik fra målkurven etter fjerning av nivå.
+    func rmsToTarget(_ m: [Double]) -> Double {
+        let lo = session.profile.fitLo
+        let idx = EQConst.freqs.indices.filter { EQConst.freqs[$0] >= lo && EQConst.freqs[$0] <= EQConst.fitHi }
+        let r = idx.map { m[$0] - target[$0] }
+        let mu = r.reduce(0.0, +) / Double(r.count)
+        return sqrt(r.reduce(0.0) { $0 + ($1 - mu) * ($1 - mu) } / Double(r.count))
+    }
+}

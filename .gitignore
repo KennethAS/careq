@@ -1,0 +1,21 @@
+# Genereres av tools/make_*.py og byggejobben
+build/
+ios/CarEQ.xcodeproj/
+.build/
+DerivedData/
+__pycache__/
+*.pyc
+# Personlige data skal aldri inn i repoet
+opptak/
+*.wav
+*.flac
+rom*.json
+*kalibrering*.txt
+*90deg*.txt
+*0deg*.txt
+*.ipa
+*.mobileprovision
+*.p12
+.env*
+.DS_Store
+xcuserdata/

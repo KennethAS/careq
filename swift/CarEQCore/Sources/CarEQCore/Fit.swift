@@ -1,0 +1,193 @@
+import Foundation
+
+// MARK: - Biquad (RBJ) som dB-kurve
+
+public enum Biquad {
+    public enum Kind: String, Codable { case peak, lowshelf, highshelf }
+
+    public static func db(_ kind: Kind, f0: Double, gain: Double, q: Double,
+                          freqs: [Double] = EQConst.freqs) -> [Double] {
+        let A = pow(10, gain / 40)
+        let w0 = 2 * Double.pi * f0 / EQConst.fs
+        let cw = cos(w0), sw = sin(w0), alpha = sw / (2 * q)
+        // Delt opp i enkle, typede ledd: lange uttrykk i én liste blir for tunge for
+        // typesjekken i Swift Playgrounds.
+        var b0 = 1.0, b1 = 0.0, b2 = 0.0, a0 = 1.0, a1 = 0.0, a2 = 0.0
+        let ap1: Double = A + 1
+        let am1: Double = A - 1
+        switch kind {
+        case .peak:
+            b0 = 1 + alpha * A; b1 = -2 * cw; b2 = 1 - alpha * A
+            a0 = 1 + alpha / A; a1 = -2 * cw; a2 = 1 - alpha / A
+        case .lowshelf:
+            let sa: Double = 2 * sqrt(A) * alpha
+            let pc: Double = ap1 - am1 * cw      // (A+1) - (A-1)cos
+            let mc: Double = ap1 + am1 * cw      // (A+1) + (A-1)cos
+            b0 = A * (pc + sa)
+            b1 = 2 * A * (am1 - ap1 * cw)
+            b2 = A * (pc - sa)
+            a0 = mc + sa
+            a1 = -2 * (am1 + ap1 * cw)
+            a2 = mc - sa
+        case .highshelf:
+            let sa: Double = 2 * sqrt(A) * alpha
+            let pc: Double = ap1 + am1 * cw      // (A+1) + (A-1)cos
+            let mc: Double = ap1 - am1 * cw      // (A+1) - (A-1)cos
+            b0 = A * (pc + sa)
+            b1 = -2 * A * (am1 + ap1 * cw)
+            b2 = A * (pc - sa)
+            a0 = mc + sa
+            a1 = 2 * (am1 - ap1 * cw)
+            a2 = mc - sa
+        }
+        let b: [Double] = [b0, b1, b2], a: [Double] = [a0, a1, a2]
+        return freqs.map { f in
+            let w = 2 * Double.pi * f / EQConst.fs
+            // z^-1 = e^{-jw}
+            let c1 = cos(w), s1 = -sin(w), c2 = cos(2 * w), s2 = -sin(2 * w)
+            let nr: Double = b[0] + b[1] * c1 + b[2] * c2
+            let ni: Double = b[1] * s1 + b[2] * s2
+            let dr: Double = a[0] + a[1] * c1 + a[2] * c2
+            let di: Double = a[1] * s1 + a[2] * s2
+            let num: Double = nr * nr + ni * ni
+            let den: Double = dr * dr + di * di
+            return 10 * log10(num / den)
+        }
+    }
+}
+
+// MARK: - Bilprofiler
+
+public struct Band: Codable, Identifiable, Hashable {
+    public var id: String { name }
+    public var name: String
+    public var guessKind: Biquad.Kind
+    public var guessF0: Double
+    public var guessQ: Double
+    /// dB per glidebryter-trinn, målt i bilen. nil = bruk gjetning.
+    public var measuredShapePerStep: [Double]?
+}
+
+public struct CarProfile: Codable, Identifiable, Hashable {
+    public var id: String { key }
+    public var key: String
+    public var title: String
+    public var vmin: Double
+    public var vmax: Double
+    public var step: Double
+    public var bands: [Band]
+    public var bassDefault: Double = 6
+    public var tiltDefault: Double = 1
+    public var fitLo: Double = EQConst.fitLo
+    public var room: Bool = false
+
+    /// NB: glidebryterområdene er antatt og må kontrolleres i bilen.
+    public static let all: [CarProfile] = [
+        CarProfile(key: "tesla-premium", title: "Tesla Model Y (premium)", vmin: -6, vmax: 6, step: 0.5, bands: [
+            Band(name: "Bass", guessKind: .lowshelf, guessF0: 80, guessQ: 0.7),
+            Band(name: "Lav mellomtone", guessKind: .peak, guessF0: 250, guessQ: 0.9),
+            Band(name: "Mellomtone", guessKind: .peak, guessF0: 1000, guessQ: 0.9),
+            Band(name: "Høy mellomtone", guessKind: .peak, guessF0: 3500, guessQ: 0.9),
+            Band(name: "Diskant", guessKind: .highshelf, guessF0: 10000, guessQ: 0.7),
+        ]),
+        CarProfile(key: "egolf", title: "VW e-Golf (Discover Pro)", vmin: -9, vmax: 9, step: 1, bands: [
+            Band(name: "Bass", guessKind: .lowshelf, guessF0: 100, guessQ: 0.7),
+            Band(name: "Mellomtone", guessKind: .peak, guessF0: 1000, guessQ: 0.5),
+            Band(name: "Diskant", guessKind: .highshelf, guessF0: 8000, guessQ: 0.7),
+        ]),
+        // BluOS-tonekontroller. Slå på «Tone Controls» (0/0) FØR referansemålingen.
+        CarProfile(key: "powernode2", title: "Stue: Bluesound Powernode 2", vmin: -6, vmax: 6, step: 0.5, bands: [
+            Band(name: "Bass", guessKind: .lowshelf, guessF0: 100, guessQ: 0.7),
+            Band(name: "Diskant", guessKind: .highshelf, guessF0: 6000, guessQ: 0.7),
+        ], bassDefault: 3, tiltDefault: 0.8, fitLo: 45, room: true),
+    ]
+
+    public func shape(_ b: Band) -> [Double] {
+        b.measuredShapePerStep ?? Biquad.db(b.guessKind, f0: b.guessF0, gain: step, q: b.guessQ)
+    }
+
+    public var allBandsMeasured: Bool { bands.allSatisfy { $0.measuredShapePerStep != nil } }
+}
+
+// MARK: - Målkurve
+
+public enum Target {
+    /// Bassløft (shelf ved 120 Hz) og fall over 1 kHz.
+    public static func db(bassBoost: Double = 6, tiltPerOct: Double = 1) -> [Double] {
+        let shelf = bassBoost != 0 ? Biquad.db(.lowshelf, f0: 120, gain: bassBoost, q: 0.6)
+                                   : [Double](repeating: 0, count: EQConst.freqs.count)
+        return zip(EQConst.freqs, shelf).map { f, s in s - tiltPerOct * max(0, log2(f / 1000)) }
+    }
+}
+
+// MARK: - Tilpasning (samme algoritme som careq.py: fit_eq)
+
+public struct FitResult: Codable, Hashable {
+    public var steps: [Int]
+    public var values: [Double]
+    public var rmsBefore: Double
+    public var rmsAfter: Double
+    public var levelOffset: Double
+    public var corrected: [Double]
+}
+
+public enum Fitter {
+    public static func fit(measured: [Double], target: [Double], shapes: [[Double]],
+                           vmin: Double, vmax: Double, step: Double,
+                           lo: Double = EQConst.fitLo, hi: Double = EQConst.fitHi) -> FitResult {
+        let idx = EQConst.freqs.indices.filter { EQConst.freqs[$0] >= lo && EQConst.freqs[$0] <= hi }
+        let m = idx.map { measured[$0] }, t = idx.map { target[$0] }
+        let S = shapes.map { s in idx.map { s[$0] } }
+        let nk = shapes.count, np = idx.count
+        let smin = (vmin / step).rounded(), smax = (vmax / step).rounded()
+
+        func residual(_ g: [Double]) -> [Double] {
+            var r = (0..<np).map { m[$0] - t[$0] }
+            for k in 0..<nk where g[k] != 0 { for i in 0..<np { r[i] += g[k] * S[k][i] } }
+            return r
+        }
+        func mean(_ v: [Double]) -> Double { v.reduce(0.0, +) / Double(v.count) }
+        func cost(_ g: [Double]) -> (Double, Double) {
+            let r = residual(g)
+            let c = -mean(r)
+            return (r.reduce(0.0) { $0 + ($1 + c) * ($1 + c) } / Double(np), c)
+        }
+
+        // Kontinuerlig koordinatsøk med klemming
+        var g = [Double](repeating: 0, count: nk)
+        let Sc = S.map { s -> [Double] in let mu = mean(s); return s.map { $0 - mu } }
+        for _ in 0..<300 {
+            for k in 0..<nk {
+                var r = residual(g)
+                let mu = mean(r)
+                r = r.map { $0 - mu }
+                let denom = Sc[k].reduce(0.0) { $0 + $1 * $1 }
+                guard denom > 1e-12 else { continue }
+                var num = 0.0
+                for i in 0..<np { num += r[i] * Sc[k][i] }
+                g[k] = min(max(g[k] - num / denom, smin), smax)
+            }
+        }
+        // Diskret finjustering
+        var gi = g.map { min(max($0.rounded(), smin), smax) }
+        var best = cost(gi).0
+        var improved = true
+        while improved {
+            improved = false
+            for k in 0..<nk {
+                for d in [-1.0, 1.0] {
+                    var cand = gi
+                    cand[k] = min(max(cand[k] + d, smin), smax)
+                    let c = cost(cand).0
+                    if c < best - 1e-9 { best = c; gi = cand; improved = true }
+                }
+            }
+        }
+        let before = cost([Double](repeating: 0, count: nk)).0
+        let (after, level) = cost(gi)
+        var corrected = measured
+        for k in 0..<nk { for i in corrected.indices { corrected[i] += gi[k] * shapes[k][i] } }
+        return FitResult(steps: gi.map { Int($0) }, values: gi.map { $0 * step },
+                         rmsBefore: sqrt(before), rmsAfter: sqrt(after), levelOffset: level, corrected: corrected)
+    }
+}
