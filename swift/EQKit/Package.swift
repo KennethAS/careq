@@ -14,5 +14,6 @@ let package = Package(
         .target(name: "EQCore"),                                   // måling, analyse, tilpasning, bilprofiler
         .target(name: "RoomEQ", dependencies: ["EQCore"]),         // stue: plassering, romskanning, stueprofiler
         .testTarget(name: "EQCoreTests", dependencies: ["EQCore"]), // kjøres i CI (macOS): swift test
+        .testTarget(name: "RoomEQTests", dependencies: ["RoomEQ"]),
     ]
 )
