@@ -10,11 +10,19 @@ final class AudioIO {
         var id: String { rawValue }
     }
 
+    /// En tilgjengelig mikrofon (innebygd, USB, headset …).
+    struct Mic: Identifiable, Hashable {
+        var id: String          // AVAudioSessionPortDescription.uid
+        var name: String
+        var isUSB: Bool
+        var isBuiltIn: Bool
+    }
+
     enum AudioError: LocalizedError {
-        case noUSBMic, tooQuiet(Double), clipped, noData
+        case noMic, tooQuiet(Double), clipped, noData
         var errorDescription: String? {
             switch self {
-            case .noUSBMic: return "Fant ingen USB-mikrofon. Koble UMIK-1 til USB-C-porten."
+            case .noMic: return "Fant ingen mikrofon."
             case .tooQuiet(let p): return String(format: "Opptaket er for svakt (topp %.0f dBFS). Skru opp volumet i bilen.", 20 * log10(max(p, 1e-9)))
             case .clipped: return "Opptaket er overstyrt. Skru ned volumet i bilen."
             case .noData: return "Fikk ingen lyd fra mikrofonen."
@@ -31,22 +39,46 @@ final class AudioIO {
         func take() -> [Float] { lock.lock(); defer { lock.unlock() }; return samples }
     }
 
+    private static func mic(_ p: AVAudioSessionPortDescription) -> Mic {
+        Mic(id: p.uid, name: p.portName, isUSB: p.portType == .usbAudio, isBuiltIn: p.portType == .builtInMic)
+    }
+
+    /// Mikrofonene som er tilgjengelige nå. Den innebygde er alltid med; eksterne kommer når de kobles til.
+    /// Bluetooth-mikrofoner (HFP) tas ikke med: de har dårlig lydkvalitet og ville byttet bort A2DP-avspillingen.
+    static func availableMics() -> [Mic] {
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playAndRecord, mode: .measurement, options: [.allowBluetoothA2DP])
+        let inputs = session.availableInputs ?? []
+        return inputs.filter { $0.portType != .bluetoothHFP }.map(mic)
+    }
+
+    /// Velger inngang: den brukeren har valgt hvis den finnes, ellers USB, så annen ekstern, så innebygd.
+    private static func pickInput(_ inputs: [AVAudioSessionPortDescription], preferred: String?) -> AVAudioSessionPortDescription? {
+        let usable = inputs.filter { $0.portType != .bluetoothHFP }
+        if let id = preferred, let p = usable.first(where: { $0.uid == id }) { return p }
+        return usable.first(where: { $0.portType == .usbAudio })
+            ?? usable.first(where: { $0.portType != .builtInMic })
+            ?? usable.first
+    }
+
     /// Tar opp én måling. I Bluetooth-modus spilles sweepen samtidig.
     /// I USB-modus må brukeren starte sporet i bilen innen få sekunder.
-    func measure(mode: Mode, channel: Sweep.Channel, recordSeconds: Double) async throws -> [Double] {
+    /// Returnerer opptaket og mikrofonen som ble brukt.
+    func measure(mode: Mode, channel: Sweep.Channel, recordSeconds: Double, preferredMic: String?) async throws -> ([Double], Mic) {
         let session = AVAudioSession.sharedInstance()
         if mode == .phoneBluetooth {
-            // .allowBluetoothA2DP gir høykvalitets avspilling; mikrofonen er USB, ikke bilens HFP.
+            // .allowBluetoothA2DP gir høykvalitets avspilling; mikrofonen er USB/innebygd, ikke bilens HFP.
             try session.setCategory(.playAndRecord, mode: .measurement, options: [.allowBluetoothA2DP])
         } else {
             try session.setCategory(.record, mode: .measurement)
         }
         try session.setPreferredSampleRate(EQConst.fs)
         try session.setActive(true)
-        guard let usb = session.availableInputs?.first(where: { $0.portType == .usbAudio }) else {
-            throw AudioError.noUSBMic
+        guard let port = Self.pickInput(session.availableInputs ?? [], preferred: preferredMic) else {
+            throw AudioError.noMic
         }
-        try session.setPreferredInput(usb)
+        try session.setPreferredInput(port)
+        let used = Self.mic(port)
 
         let engine = AVAudioEngine()
         let input = engine.inputNode
@@ -93,7 +125,7 @@ final class AudioIO {
         let peak = Double(x.map { abs($0) }.max() ?? 0)
         if peak > 0.98 { throw AudioError.clipped }
         if peak < 0.003 { throw AudioError.tooQuiet(peak) }
-        return x.map(Double.init)
+        return (x.map(Double.init), used)
     }
 
     private func resample(_ x: [Float], from: Double, to: Double) throws -> [Float] {

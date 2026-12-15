@@ -50,6 +50,11 @@ final class Store: ObservableObject {
     @Published var calibration: [Double]? = nil
     @Published var calibrationName: String? = nil
     @Published var mode: AudioIO.Mode = .phoneBluetooth
+    /// Valgt mikrofon (uid). nil = automatisk: ekstern (USB) hvis tilkoblet, ellers innebygd.
+    @Published var micID: String? = UserDefaults.standard.string(forKey: "mikrofon") {
+        didSet { UserDefaults.standard.set(micID, forKey: "mikrofon") }
+    }
+    @Published private(set) var mics: [AudioIO.Mic] = []
     @Published var busy: String? = nil
     @Published var message: String? = nil
     /// Tidligere økter, nyeste først.
@@ -139,10 +144,11 @@ final class Store: ObservableObject {
         let channel: Sweep.Channel = { if case .left = kind { return .left }; if case .right = kind { return .right }; return .both }()
         let seconds = mode == .phoneBluetooth ? Sweep.totalSeconds + 1.5 : 25
         do {
-            let rec = try await audio.measure(mode: mode, channel: channel, recordSeconds: seconds)
+            let (rec, mic) = try await audio.measure(mode: mode, channel: channel, recordSeconds: seconds, preferredMic: micID)
             saveRaw(rec, label: label)
             var db = Analysis.responseDB(rec)
-            if let c = calibration { db = zip(db, c).map { $0 - $1 } }
+            // Kalibreringsfilen hører til USB-mikrofonen (UMIK-1), ikke til telefonens egen.
+            if mic.isUSB, let c = calibration { db = zip(db, c).map { $0 - $1 } }
             switch kind {
             case .reference: session.reference = db
             case .band(let k):
@@ -172,6 +178,16 @@ final class Store: ObservableObject {
         } catch {
             message = error.localizedDescription
         }
+    }
+
+    // MARK: mikrofon
+
+    func refreshMics() { mics = AudioIO.availableMics() }
+
+    /// Mikrofonen som brukes ved neste måling.
+    var activeMic: AudioIO.Mic? {
+        if let id = micID, let m = mics.first(where: { $0.id == id }) { return m }
+        return mics.first(where: { $0.isUSB }) ?? mics.first(where: { !$0.isBuiltIn }) ?? mics.first
     }
 
     // MARK: historikk

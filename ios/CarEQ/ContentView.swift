@@ -1,4 +1,5 @@
 import SwiftUI
+import AVFoundation
 import RoomEQ
 
 /// Rotvisningen: tre faner (Måling, Lær bilens EQ, Historikk) i mørkt «Cockpit»-tema.
@@ -25,6 +26,12 @@ struct ContentView: View {
         }
         .tint(CQ.accent)
         .preferredColorScheme(.dark)
+        .onAppear { store.refreshMics() }
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)
+            .receive(on: RunLoop.main)) { _ in
+            // En mikrofon er koblet til eller fra: oppdater listen (automatisk valg bytter til den eksterne).
+            store.refreshMics()
+        }
         .disabled(store.busy != nil)
         .overlay { busyOverlay }
         .alert("Melding", isPresented: Binding(get: { store.message != nil }, set: { if !$0 { store.message = nil } })) {

@@ -21,6 +21,7 @@ struct MeasureView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     header
+                    MicPicker(store: store)
                     if profile.room {
                         if store.showRoom { PlacementCard(store: store, showScanner: $showScanner, showPlan: $showPlan) }
                     } else {
@@ -205,6 +206,49 @@ struct MeasureView: View {
         .padding(.top, 8)
         .padding(.bottom, 8)
         .background(CQ.bg.opacity(0.92))
+    }
+}
+
+/// Valg av mikrofon. «Automatisk» bruker en ekstern mikrofon (USB) når den er tilkoblet, ellers telefonens egen.
+struct MicPicker: View {
+    @ObservedObject var store: Store
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Menu {
+                Picker("Mikrofon", selection: $store.micID) {
+                    Text("Automatisk").tag(String?.none)
+                    ForEach(store.mics) { m in
+                        Text(m.name).tag(String?.some(m.id))
+                    }
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: store.activeMic?.isBuiltIn == true ? "iphone" : "mic.fill")
+                        .foregroundStyle(CQ.accent)
+                    Text(store.activeMic?.name ?? "Ingen mikrofon")
+                        .foregroundStyle(CQ.text)
+                        .lineLimit(1)
+                    if store.micID == nil {
+                        Text("auto").font(.caption).foregroundStyle(CQ.muted)
+                    }
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.up.chevron.down").font(.caption.weight(.semibold)).foregroundStyle(CQ.muted)
+                }
+                .font(.subheadline)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 44)
+                .background(CQ.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(CQ.line, lineWidth: 1))
+            }
+            .accessibilityLabel("Mikrofon")
+            if store.activeMic?.isBuiltIn == true {
+                Text("Telefonens egen mikrofon er ikke kalibrert, så svaret blir grovere. Koble til UMIK-1 for sikrest resultat.")
+                    .font(.caption).foregroundStyle(CQ.warning)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 4)
+            }
+        }
     }
 }
 

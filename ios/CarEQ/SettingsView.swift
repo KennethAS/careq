@@ -78,6 +78,12 @@ struct SettingsView: View {
 
     private var playbackSection: some View {
         Section {
+            Picker("Mikrofon", selection: $store.micID) {
+                Text("Automatisk").tag(String?.none)
+                ForEach(store.mics) { m in
+                    Text(m.name).tag(String?.some(m.id))
+                }
+            }
             Picker("Avspilling", selection: $store.mode) {
                 ForEach(AudioIO.Mode.allCases) { Text($0.rawValue).tag($0) }
             }
@@ -87,7 +93,9 @@ struct SettingsView: View {
                     ShareLink("Del sweep-filer", items: sweepFiles)
                 }
             }
-        } header: { Text("Avspilling") }
+        } header: { Text("Mikrofon og avspilling") } footer: {
+            Text("Automatisk bruker en USB-mikrofon (UMIK-1) når den er tilkoblet, ellers telefonens egen. Kalibreringsfila brukes bare med USB-mikrofonen.")
+        }
     }
 
     private var exportSection: some View {
