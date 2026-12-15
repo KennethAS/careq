@@ -212,9 +212,33 @@ struct MeasureView: View {
 /// Valg av mikrofon. «Automatisk» bruker en ekstern mikrofon (USB) når den er tilkoblet, ellers telefonens egen.
 struct MicPicker: View {
     @ObservedObject var store: Store
+    @State private var showLevel = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                menu
+                Button { showLevel = true } label: {
+                    Image(systemName: "waveform")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(CQ.accent)
+                        .frame(width: 44, height: 44)
+                        .background(CQ.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(CQ.line, lineWidth: 1))
+                }
+                .accessibilityLabel("Sjekk nivået")
+            }
+            if store.activeMic?.isBuiltIn == true {
+                Text("Telefonens egen mikrofon er ikke kalibrert, så svaret blir grovere. Koble til UMIK-1 for sikrest resultat.")
+                    .font(.caption).foregroundStyle(CQ.warning)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 4)
+            }
+        }
+        .sheet(isPresented: $showLevel) { LevelCheckView(store: store) }
+    }
+
+    private var menu: some View {
             Menu {
                 Picker("Mikrofon", selection: $store.micID) {
                     Text("Automatisk").tag(String?.none)
@@ -242,13 +266,6 @@ struct MicPicker: View {
                 .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(CQ.line, lineWidth: 1))
             }
             .accessibilityLabel("Mikrofon")
-            if store.activeMic?.isBuiltIn == true {
-                Text("Telefonens egen mikrofon er ikke kalibrert, så svaret blir grovere. Koble til UMIK-1 for sikrest resultat.")
-                    .font(.caption).foregroundStyle(CQ.warning)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 4)
-            }
-        }
     }
 }
 

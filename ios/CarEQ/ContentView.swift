@@ -64,6 +64,12 @@ struct ContentView: View {
                     Text(b).font(.headline).foregroundStyle(CQ.text)
                     Text(store.mode == .carUSB ? "Start sweep-sporet i bilen nå" : "Spiller sweep … hold stille")
                         .font(.subheadline).foregroundStyle(CQ.muted)
+                    Button("Avbryt", role: .cancel) { store.cancelMeasurement() }
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(CQ.text)
+                        .frame(minWidth: 140, minHeight: 44)
+                        .background(CQ.line, in: Capsule())
+                        .padding(.top, 6)
                 }
                 .padding(28)
                 .background(CQ.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))

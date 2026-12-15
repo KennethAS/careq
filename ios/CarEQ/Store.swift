@@ -144,7 +144,13 @@ final class Store: ObservableObject {
         let channel: Sweep.Channel = { if case .left = kind { return .left }; if case .right = kind { return .right }; return .both }()
         let seconds = mode == .phoneBluetooth ? Sweep.totalSeconds + 1.5 : 25
         do {
-            let (rec, mic) = try await audio.measure(mode: mode, channel: channel, recordSeconds: seconds, preferredMic: micID)
+            let audio = self.audio
+            let mode = self.mode
+            let preferred = micID
+            let task = Task { try await audio.measure(mode: mode, channel: channel, recordSeconds: seconds, preferredMic: preferred) }
+            measureTask = task
+            defer { measureTask = nil }
+            let (rec, mic) = try await task.value
             saveRaw(rec, label: label)
             var db = Analysis.responseDB(rec)
             // Kalibreringsfilen hører til USB-mikrofonen (UMIK-1), ikke til telefonens egen.
@@ -175,9 +181,24 @@ final class Store: ObservableObject {
             default: break
             }
             save()
+        } catch is CancellationError {
+            // Avbrutt av brukeren: opptaket forkastes, ingen melding.
         } catch {
             message = error.localizedDescription
         }
+    }
+
+    private var measureTask: Task<([Double], AudioIO.Mic), Error>?
+
+    /// Avbryter sweepen som pågår. Ingenting lagres fra den.
+    func cancelMeasurement() { measureTask?.cancel() }
+
+    /// Glemmer det appen har lært om EQ-en (referanse og alle bånd). Posisjonsmålingene beholdes.
+    func resetLearning() {
+        session.reference = nil
+        for k in session.profile.bands.indices { session.profile.bands[k].measuredShapePerStep = nil }
+        session.bandValueUsed = Array(repeating: nil, count: session.profile.bands.count)
+        save()
     }
 
     // MARK: mikrofon

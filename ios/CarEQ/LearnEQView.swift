@@ -7,6 +7,7 @@ import EQCore
 struct LearnEQView: View {
     @ObservedObject var store: Store
     @State private var showCalImporter = false
+    @State private var confirmReset = false
 
     private var profile: EQProfile { store.session.profile }
     private var learned: Int { profile.bands.filter { $0.measuredShapePerStep != nil }.count }
@@ -23,11 +24,27 @@ struct LearnEQView: View {
                          : "Appen måler hva hver glidebryter gjør i akkurat din bil. Gjøres én gang per bil.")
                         .font(.subheadline).foregroundStyle(CQ.muted)
                         .fixedSize(horizontal: false, vertical: true)
+                    MicPicker(store: store)
                     statusCard
                     bandsCard
                     CQFootnote(profile.room
                         ? "Slå på Tone Controls i BluOS (bass og diskant på 0) før du måler – bryteren endrer nivået. Ikke endre volumet underveis."
                         : "Mikrofonen står helt i ro på samme sted (f.eks. teipet til nakkestøtten) under alle disse målingene. Ikke endre volumet. Uten dette brukes grove gjetninger.")
+                    if store.session.reference != nil || learned > 0 {
+                        Button(role: .destructive) { confirmReset = true } label: {
+                            Label("Nullstill og lær på nytt", systemImage: "arrow.counterclockwise")
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(Color(cqHex: 0xF87171))
+                                .frame(maxWidth: .infinity, minHeight: 48)
+                                .background(CQ.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color(cqHex: 0xF87171).opacity(0.4), lineWidth: 1))
+                        }
+                        .confirmationDialog("Nullstille det appen har lært om EQ-en?", isPresented: $confirmReset, titleVisibility: .visible) {
+                            Button("Nullstill referanse og bånd", role: .destructive) { store.resetLearning() }
+                        } message: {
+                            Text("Referansen og alle båndmålingene slettes. Posisjonsmålingene rundt hodet beholdes, og historikken er uendret.")
+                        }
+                    }
                     if !earlier.isEmpty { earlierCard }
                 }
                 .padding(20)
