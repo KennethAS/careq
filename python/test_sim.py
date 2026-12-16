@@ -61,6 +61,10 @@ def biquad_on(f, kind, f0, gain, q):
 
 
 MIC_DEV = lambda f: 2.0 * np.maximum(0, np.log2(f / 8000)) - 1.0 * np.maximum(0, np.log2(40 / f))
+# Telefonens egen mikrofon (oppdiktet): ruller kraftig av i bassen, topp rundt 7 kHz, fall over 12 kHz,
+# og 15 dB mindre følsom enn UMIK-1.
+PHONE_DEV = lambda f: (-6.0 * np.maximum(0, np.log2(150 / f)) + 4.0 * np.exp(-(np.log2(f / 7000) * 1.5) ** 2)
+                       - 5.0 * np.maximum(0, np.log2(f / 12000)) - 15.0)
 
 
 def simulate_recording(extra_db_fn, position_jitter=0.0, delay_s=0.25):
@@ -271,6 +275,32 @@ def main():
     careq.main(["fit", "--car", "tesla-premium", "--positions", *paths, "--cal", calpath,
                 "--reference", ref_p, "--band", *band_p, "--range", "-6", "6", "0.5", "--json", out])
     assert all(-6 <= v <= 6 for v in json.load(open(out))["settings"].values())
+
+    # 10) Egen kalibrering av telefonens mikrofon mot UMIK-1 (CLI mikkal), og måling bare med telefonen
+    to_phone = lambda f: PHONE_DEV(f) - MIC_DEV(f)      # opptaket går gjennom telefonens mikrofon i stedet
+    umik_p = [wav(f"k_umik{i}.wav", flat) for i in range(2)]
+    phone_p = [wav(f"k_tlf{i}.wav", to_phone) for i in range(2)]
+    phone_cal = os.path.join(tmp, "telefon_kal.txt")
+    careq.main(["mikkal", "--ref", *umik_p, "--cal", calpath, "--test", *phone_p, "--out", phone_cal])
+    pcal = C.load_calibration(phone_cal)
+    ksel = (C.FREQS >= 60) & (C.FREQS <= 16000)
+    want = C.smooth_db(PHONE_DEV(C.FREQS), 6)
+    want = want - np.mean(want[(C.FREQS >= 200) & (C.FREQS <= 2000)])
+    kerr = np.max(np.abs(pcal - want)[ksel])
+    print(f"[10] Telefonkalibrering mot fasit (60 Hz–16 kHz): maks avvik {kerr:.2f} dB")
+    assert kerr < 1.0, kerr
+    # Samme posisjoner målt med telefonen: med kalibrering blir anbefalingen nær UMIK-1, uten blir den feil
+    tel_pos = [C.response_db(simulate_recording(to_phone, position_jitter=2.5, delay_s=rng.uniform(0.1, 0.6)))
+               for _ in range(6)]
+    m_cal = C.smooth_db(C.power_average([d - pcal for d in tel_pos]), 3)
+    m_raw = C.smooth_db(C.power_average(tel_pos), 3)
+    r_cal = C.fit_eq(m_cal, tgt, shapes, prof.vmin, prof.vmax, prof.step, limits=prof.limits())
+    r_raw = C.fit_eq(m_raw, tgt, shapes, prof.vmin, prof.vmax, prof.step, limits=prof.limits())
+    d_cal = np.max(np.abs(np.array(r_cal["values"]) - res["values"]))
+    d_raw = np.max(np.abs(np.array(r_raw["values"]) - res["values"]))
+    print(f"[10b] Telefon med kalibrering: {r_cal['values']} (maks {d_cal:g} dB fra UMIK-1), "
+          f"uten: {r_raw['values']} (maks {d_raw:g} dB)")
+    assert d_cal <= 1.5 and d_raw > d_cal + 1.5, (d_cal, d_raw)
 
     # Lagre figur av simulert Tesla-resultat for dokumentasjonen
     import matplotlib

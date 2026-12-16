@@ -35,6 +35,10 @@ struct Setup: Codable, Identifiable, Hashable {
     var positions: [[Double]] = []
 }
 
+extension Store.Kind {
+    var isMicTest: Bool { if case .micTest = self { return true }; return false }
+}
+
 @MainActor
 final class Store: ObservableObject {
     @Published var carKey: String = EQProfile.cars[0].key { didSet { load() } }
@@ -60,6 +64,12 @@ final class Store: ObservableObject {
     @Published private(set) var mics: [AudioIO.Mic] = []
     @Published var busy: String? = nil
     @Published var message: String? = nil
+    /// Egen kalibrering av telefonens mikrofon, laget mot UMIK-1 (trekkes fra målinger med telefonens mikrofon).
+    @Published private(set) var phoneCalibration: [Double]? = nil
+    @Published private(set) var phoneCalibrationDate: Date? = UserDefaults.standard.object(forKey: "tlfKalDato") as? Date
+    /// Målinger til en ny telefonkalibrering (bare i minnet til den lagres).
+    @Published var micCalReference: [[Double]] = []
+    @Published var micCalTest: [[Double]] = []
     /// Tidligere økter, nyeste først.
     @Published private(set) var history: [HistoryEntry] = HistoryStore.load()
 
@@ -78,7 +88,12 @@ final class Store: ObservableObject {
             calibration = try? Calibration.parse(text)
             calibrationName = UserDefaults.standard.string(forKey: "calName")
         }
+        if let data = try? Data(contentsOf: Self.phoneCalURL), let text = String(data: data, encoding: .utf8) {
+            phoneCalibration = try? Calibration.parse(text)
+        }
     }
+
+    static var phoneCalURL: URL { docs.appendingPathComponent("telefonmikrofon-kalibrering.txt") }
 
     static var docs: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0] }
     private var sessionURL: URL { Self.docs.appendingPathComponent("\(carKey).json") }
@@ -139,17 +154,32 @@ final class Store: ObservableObject {
 
     // MARK: måling
 
-    enum Kind { case reference, band(Int), position, verification, left, right, setup(String) }
+    enum Kind { case reference, band(Int), position, verification, left, right, setup(String), micReference, micTest }
 
     func measure(_ kind: Kind, label: String) async {
         busy = label
         defer { busy = nil }
         let channel: Sweep.Channel = { if case .left = kind { return .left }; if case .right = kind { return .right }; return .both }()
         let seconds = mode == .phoneBluetooth ? Sweep.totalSeconds + 1.5 : 25
+        // Telefonkalibrering: referansen tas alltid med USB-mikrofonen, testen med telefonens egen.
+        var preferred = micID
+        switch kind {
+        case .micReference:
+            guard calibration != nil else { message = "Importer kalibreringsfila til UMIK-1 først (Innstillinger)."; return }
+            guard let usb = AudioIO.availableMics().first(where: { $0.isUSB }) else {
+                message = "Koble til UMIK-1 først."; return
+            }
+            preferred = usb.id
+        case .micTest:
+            guard let builtIn = AudioIO.availableMics().first(where: { $0.isBuiltIn }) else {
+                message = "Fant ikke telefonens egen mikrofon."; return
+            }
+            preferred = builtIn.id
+        default: break
+        }
         do {
             let audio = self.audio
             let mode = self.mode
-            let preferred = micID
             let task = Task { try await audio.measure(mode: mode, channel: channel, recordSeconds: seconds, preferredMic: preferred) }
             measureTask = task
             defer { measureTask = nil }
@@ -157,7 +187,12 @@ final class Store: ObservableObject {
             saveRaw(rec, label: label)
             var db = Analysis.responseDB(rec)
             // Kalibreringsfilen hører til USB-mikrofonen (UMIK-1), ikke til telefonens egen.
-            if mic.isUSB, let c = calibration { db = zip(db, c).map { $0 - $1 } }
+            // Telefonens egen kalibrering brukes på telefonens mikrofon, men ikke når den skal kalibreres.
+            if mic.isUSB, let c = calibration {
+                db = zip(db, c).map { $0 - $1 }
+            } else if mic.isBuiltIn, let pc = phoneCalibration, !kind.isMicTest {
+                db = zip(db, pc).map { $0 - $1 }
+            }
             switch kind {
             case .reference: session.reference = db
             case .band(let k):
@@ -178,6 +213,12 @@ final class Store: ObservableObject {
                 session.verification.append(db)
             case .left: session.left = db
             case .right: session.right = db
+            case .micReference:
+                guard mic.isUSB else { message = "Målingen ble ikke tatt med UMIK-1. Prøv igjen."; return }
+                micCalReference.append(db)
+            case .micTest:
+                guard mic.isBuiltIn else { message = "Målingen ble ikke tatt med telefonens mikrofon. Prøv igjen."; return }
+                micCalTest.append(db)
             case .setup(let name):
                 if let i = session.setups.firstIndex(where: { $0.name == name }) {
                     session.setups[i].positions.append(db)
@@ -212,6 +253,32 @@ final class Store: ObservableObject {
     }
 
     // MARK: mikrofon
+
+    /// Kalibreringen som de nye målingene gir (vises før den lagres).
+    var micCalPreview: [Double]? { MicCalibration.derive(reference: micCalReference, test: micCalTest) }
+
+    func savePhoneCalibration() {
+        guard let c = micCalPreview else { return }
+        do {
+            try Calibration.format(c, title: "CarEQ telefonmikrofon").write(to: Self.phoneCalURL, atomically: true, encoding: .utf8)
+            phoneCalibration = c
+            phoneCalibrationDate = Date()
+            UserDefaults.standard.set(phoneCalibrationDate, forKey: "tlfKalDato")
+            resetMicCal()
+        } catch { message = error.localizedDescription }
+    }
+
+    func deletePhoneCalibration() {
+        try? FileManager.default.removeItem(at: Self.phoneCalURL)
+        phoneCalibration = nil
+        phoneCalibrationDate = nil
+        UserDefaults.standard.removeObject(forKey: "tlfKalDato")
+    }
+
+    func resetMicCal() {
+        micCalReference = []
+        micCalTest = []
+    }
 
     func refreshMics() { mics = AudioIO.availableMics() }
 

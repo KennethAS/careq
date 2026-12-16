@@ -84,6 +84,15 @@ struct SettingsView: View {
                     Text(m.name).tag(String?.some(m.id))
                 }
             }
+            NavigationLink {
+                MicCalibrationView(store: store)
+            } label: {
+                HStack {
+                    Text("Kalibrer telefonens mikrofon")
+                    Spacer()
+                    Text(store.phoneCalibration == nil ? "Ikke gjort" : "Kalibrert").foregroundStyle(.secondary)
+                }
+            }
             Picker("Avspilling", selection: $store.mode) {
                 ForEach(AudioIO.Mode.allCases) { Text($0.rawValue).tag($0) }
             }
@@ -94,7 +103,7 @@ struct SettingsView: View {
                 }
             }
         } header: { Text("Mikrofon og avspilling") } footer: {
-            Text("Automatisk bruker en USB-mikrofon (UMIK-1) når den er tilkoblet, ellers telefonens egen. Kalibreringsfila brukes bare med USB-mikrofonen.")
+            Text("Automatisk bruker en USB-mikrofon (UMIK-1) når den er tilkoblet, ellers telefonens egen. Kalibreringsfila brukes bare med USB-mikrofonen. Telefonens egen mikrofon kan kalibreres mot UMIK-1; da brukes den kalibreringen når du måler uten UMIK-1.")
         }
     }
 

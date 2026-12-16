@@ -24,12 +24,12 @@ i hovedsak en egen profil pluss plasseringsverktøyene.
 | Sti | Hva |
 |---|---|
 | `python/eqcore.py` | **Felles kjerne:** målesignal, dekonvolusjon, kalibrering, glatting, båndlæring, tilpasning. |
-| `python/careq.py` | **CarEQ** (CLI): bilprofiler + `sweep`, `fit`, `balance`. |
+| `python/careq.py` | **CarEQ** (CLI): bilprofiler + `sweep`, `fit`, `balance`, `mikkal`. |
 | `python/roomeq.py` | **RoomEQ** (CLI): stueprofil + `compare`, `room`, `scan` i tillegg. |
 | `python/roomscan.py` | Analyse av romskanning (JSON fra appen). Brukes av `roomeq.py scan`. |
 | `python/test_*.py` | Simuleringstester: bil (`test_sim`), stue (`test_room`), romskanning (`test_roomscan`). Enhetstester for kjernen (`test_fit`) og sjekk av paritetsfasiten (`test_paritet`). |
 | `python/paritet.py` | Lager fasiten Swift sammenlignes mot (`swift/EQKit/Tests/EQCoreTests/Fixtures/paritet.json`). |
-| `swift/EQKit/Tests` | Swift-tester: kjernen (`CoreTests`, også før/etter og målkurver), samme svar som Python (`ParityTests`) og område per bånd (`FitLimitsTests`). Kjøres med `swift test` i CI. |
+| `swift/EQKit/Tests` | Swift-tester: kjernen (`CoreTests`, også før/etter, målkurver og mikrofonkalibrering), samme svar som Python (`ParityTests`) og område per bånd (`FitLimitsTests`). Kjøres med `swift test` i CI. |
 | `swift/EQKit` | Swift-pakke for appen: `EQCore` (kjerne + bilprofiler) og `RoomEQ` (stue). Kun Foundation. Kommandolinjeverktøyene er i Python. |
 | `ios/` | SwiftUI-app for iPhone/iPad. Bilene først; stua under «Eksperimentelt». |
 | `tools/` | Opptaksskript (Linux), sikkerhetssjekk, generering av Swift Playgrounds-versjon. |
@@ -54,6 +54,14 @@ python3 python/careq.py fit ... --after etter1.wav etter2.wav etter3.wav --plot 
 python3 python/careq.py fit ... --target flat
 python3 python/careq.py fit ... --target min_kurve.txt
 ```
+Telefonens egen mikrofon kan kalibreres mot UMIK-1: ta opp sweepen med UMIK-1 og med telefonen på samme
+plass og med samme volum, og lag en kalibreringsfil for telefonen:
+```bash
+python3 python/careq.py mikkal --ref umik1.wav umik2.wav --cal 90deg.txt --test tlf1.wav tlf2.wav --out tlf_kal.txt
+python3 python/careq.py fit ... --cal tlf_kal.txt     # opptak tatt med telefonen
+```
+Kalibreringsfila er personlig måledata – ikke legg den i repoet.
+
 `--bass` og `--tilt` justerer en ferdig målkurve (f.eks. `--target flat --bass 2`), men kan ikke brukes
 sammen med en egen kurve fra fil.
 Opptaket kan startes når som helst før sporet; verktøyet finner sweepen selv.
@@ -88,7 +96,12 @@ Mørkt «Cockpit»-tema med tre faner:
   under innstillingsknappen øverst til høyre.
 - **Mikrofon:** velges øverst i Måling-fanen. «Automatisk» bruker UMIK-1 (USB) når den er tilkoblet og
   ellers telefonens egen mikrofon; en annen kan velges manuelt. Kalibreringsfila brukes bare med
-  USB-mikrofonen. Telefonens egen mikrofon er ikke kalibrert og gir grovere svar.
+  USB-mikrofonen.
+- **Kalibrer telefonens mikrofon** (Innstillinger): mål 2–3 ganger med UMIK-1 på et fast sted, legg
+  telefonens bunnmikrofon på samme sted og mål like mange ganger med den (samme volum). Forskjellen
+  (glattet 1/6 oktav, 0 dB i snitt ved 200 Hz–2 kHz, begrenset til ±15 dB) lagres på telefonen og trekkes fra
+  alle senere målinger med telefonens egen mikrofon. Uten kalibrering gir telefonen grovere svar, særlig i
+  bass og diskant. Kalibreringen kan slettes og tas på nytt.
 - **Nivåsjekk** (bølgeknappen ved mikrofonvelgeren): spiller sweepen i loop og viser nivået fra mikrofonen,
   så volumet kan stilles før måling. Grønt felt (−30 til −6 dBFS) er målet; under −50 dBFS er for svakt og
   nær 0 dBFS er overstyrt – de samme grensene som målingen sjekker.

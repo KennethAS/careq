@@ -113,6 +113,16 @@ def for_etter_tilfeller():
     return ut
 
 
+def mikkal_tilfelle():
+    """Egen mikrofonkalibrering: to referanser (kalibrert) og to testmålinger, pluss tekstfila."""
+    lf = np.log2(C.FREQS / 20)
+    ref = [syntetisk_kurve(10), syntetisk_kurve(10) + 0.5 * np.sin(lf * 9)]
+    tlf = -12 * np.exp(-lf) + 3 * np.exp(-((np.log2(C.FREQS / 7000)) ** 2) / 0.3) - 80 * np.maximum(0, lf - 9.6)
+    test = [ref[0] + tlf - 18, ref[1] + tlf - 18.5]
+    db = C.derive_mic_calibration(ref, test)
+    return {"referanse": ref, "test": test, "db": db, "tekst": C.format_calibration(db)}
+
+
 def bygg() -> dict:
     sweep = C.make_sweep()
     idx = [0, 1, 1000, 2399, 2400, 100000, 200000, sweep.size - 481, sweep.size - 1]
@@ -150,6 +160,7 @@ def bygg() -> dict:
         "respons": opptak,
         "tilpasning": fit_tilfeller(),
         "for_etter": for_etter_tilfeller(),
+        "mikrofonkalibrering": mikkal_tilfelle(),
         "egen_maalkurve": {"tekst": EGEN_MAALKURVE, "db": C.curve_on_grid(C.parse_curve(EGEN_MAALKURVE))},
         "ferdige_maalkurver": {k: list(v) for k, v in C.TARGET_PRESETS.items() if v is not None},
     }

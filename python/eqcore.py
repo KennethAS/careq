@@ -183,6 +183,39 @@ def load_calibration(path: str) -> np.ndarray:
     return curve_on_grid(pts)
 
 
+# ---------------------------------------------------------------- egen mikrofonkalibrering
+
+MIC_CAL_NORM = (200.0, 2000.0)   # nivået settes til 0 dB i snitt her
+MIC_CAL_LIMIT = 15.0             # korreksjonen begrenses til ±15 dB (lite signal helt nederst/øverst)
+
+
+def derive_mic_calibration(reference: list[np.ndarray], test: list[np.ndarray], smoothing: float = 6.0,
+                           limit: float = MIC_CAL_LIMIT) -> np.ndarray:
+    """Kalibrering for en mikrofon (f.eks. telefonens egen) ut fra målinger på samme plass og med samme
+    volum som en kalibrert mikrofon (UMIK-1).
+    reference: responser (dB) fra den kalibrerte mikrofonen, med kalibreringsfila allerede trukket fra.
+    test: responser (dB, ukorrigert) fra mikrofonen som skal kalibreres.
+    Returnerer korreksjonen på FREQS i samme fortegn som en miniDSP-fil (trekkes fra målingen):
+    glattet test − referanse, med snittet i MIC_CAL_NORM satt til 0 dB og begrenset til ±limit."""
+    if not reference or not test:
+        raise ValueError("Trenger minst én måling med hver mikrofon.")
+    d = smooth_db(power_average(test), smoothing) - smooth_db(power_average(reference), smoothing)
+    sel = (FREQS >= MIC_CAL_NORM[0]) & (FREQS <= MIC_CAL_NORM[1])
+    d = d - float(np.mean(d[sel]))
+    return np.clip(d, -limit, limit)
+
+
+def format_calibration(cal: np.ndarray, title: str = "CarEQ mikrofonkalibrering", every: int = 4) -> str:
+    """Skriver kalibreringen som tekst «frekvens dB» (samme format som en miniDSP-fil), hvert `every` punkt
+    av FREQS (12 per oktav) pluss siste punkt. Kan leses med load_calibration / Calibration.parse."""
+    idx = list(range(0, FREQS.size, every))
+    if idx[-1] != FREQS.size - 1:
+        idx.append(FREQS.size - 1)
+    lines = [f'"{title}"', "Frekvens\tdB"]
+    lines += [f"{FREQS[i]:.2f}\t{(cal[i] + 0.0):.2f}" for i in idx]
+    return "\n".join(lines) + "\n"
+
+
 # ---------------------------------------------------------------- bilprofiler
 
 def _biquad_db(kind: str, f0: float, gain: float, q: float) -> np.ndarray:
@@ -507,6 +540,22 @@ def cmd_fit(a):
         _plot(a.plot, measured, res, tgt, prof.title, after)
 
 
+def cmd_mikkal(a):
+    cal = load_calibration(a.cal)
+    ref = [_measure(p, cal) for p in a.ref]
+    test = [_measure(p, None) for p in a.test]
+    corr = derive_mic_calibration(ref, test)
+    with open(a.out, "w", encoding="utf-8") as fh:
+        fh.write(format_calibration(corr))
+    print(f"Kalibrering for mikrofonen i --test ({len(a.test)} opptak mot {len(a.ref)} med kalibrert mikrofon):")
+    for f in (40, 63, 100, 1000, 5000, 10000, 16000):
+        i = int(np.argmin(np.abs(FREQS - f)))
+        name = f"{f / 1000:g} kHz" if f >= 1000 else f"{f} Hz"
+        print(f"  {name:<8} {corr[i]:+5.1f} dB")
+    print(f"Skrev {a.out}. Bruk den med --cal {a.out} for opptak tatt med denne mikrofonen.")
+    print("Ikke legg kalibreringsfila i repoet.")
+
+
 def cmd_balance(a):
     cal = load_calibration(a.cal) if a.cal else None
     d = balance_db(smooth_db(_measure(a.left, cal), 3), smooth_db(_measure(a.right, cal), 3))
@@ -574,6 +623,15 @@ def add_common_commands(sub, profiles: dict[str, EQProfile], profile_flag: str, 
     f.add_argument("--json")
     f.add_argument("--plot")
     f.set_defaults(func=cmd_fit, profiles=profiles)
+
+    k = sub.add_parser("mikkal", help="lag kalibreringsfil for en ukalibrert mikrofon (f.eks. telefonens) "
+                                      "mot en kalibrert (UMIK-1)")
+    k.add_argument("--ref", nargs="+", required=True, help="opptak med den kalibrerte mikrofonen (UMIK-1)")
+    k.add_argument("--cal", required=True, help="kalibreringsfila til den kalibrerte mikrofonen")
+    k.add_argument("--test", nargs="+", required=True,
+                   help="opptak med mikrofonen som skal kalibreres, samme plass og volum")
+    k.add_argument("--out", required=True, help="kalibreringsfil som skrives (tekst, frekvens dB)")
+    k.set_defaults(func=cmd_mikkal)
 
     b = sub.add_parser("balance", help="sammenlign venstre og høyre side")
     b.add_argument("--left", required=True)

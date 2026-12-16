@@ -35,6 +35,8 @@ final class ParityTests: XCTestCase {
         var respons: [ResponseFx]
         var tilpasning: [FitFx]
         var for_etter: [BeforeAfterFx]
+        struct MicCalFx: Decodable { var referanse: [[Double]]; var test: [[Double]]; var db: [Double]; var tekst: String }
+        var mikrofonkalibrering: MicCalFx
         var egen_maalkurve: CalFx
         var ferdige_maalkurver: [String: [Double]]
     }
@@ -159,5 +161,13 @@ final class ParityTests: XCTestCase {
         }
         XCTAssertEqual(Set(Self.fx.ferdige_maalkurver.keys).union(["standard"]),
                        Set(TargetPreset.allCases.map(\.rawValue)))
+    }
+
+    func testMicCalibration() throws {
+        let c = Self.fx.mikrofonkalibrering
+        let got = try XCTUnwrap(MicCalibration.derive(reference: c.referanse, test: c.test))
+        assertClose(got, c.db, tol: 1e-7, "mikrofonkalibrering")
+        XCTAssertTrue(got.contains { $0 == MicCalibration.limit || $0 == -MicCalibration.limit }, "grensen er med i fasiten")
+        XCTAssertEqual(Calibration.format(got), c.tekst)
     }
 }

@@ -240,6 +240,44 @@ def test_fit_follows_target():
     assert r_flat["values"][0] + r_flat["values"][1] < 0, r_flat["values"]
 
 
+# ---------------------------------------------------------------- mikrofonkalibrering
+
+def test_mic_calibration_recovers_difference():
+    lf = np.log2(C.FREQS / 20)
+    room = 3 * np.sin(lf * 1.7) + 0.5 * lf               # samme rom/plass for begge mikrofonene
+    phone = -8 * np.exp(-lf) + 2.0 * np.exp(-((np.log2(C.FREQS / 6000)) ** 2) / 0.3)  # bass ruller av, topp ved 6 kHz
+    refs = [room + 1.0, room + 1.2]                      # UMIK-1, kalibrering trukket fra
+    tests = [room + phone - 20.0, room + phone - 20.3]   # telefonen er mye mindre følsom (nivå)
+    cal = C.derive_mic_calibration(refs, tests)
+    sel = (C.FREQS >= 100) & (C.FREQS <= 16000)
+    want = phone - np.mean(phone[(C.FREQS >= 200) & (C.FREQS <= 2000)])
+    assert np.max(np.abs(cal - want)[sel]) < 0.35, np.max(np.abs(cal - want)[sel])
+    # Etter kalibrering er telefonmålingen lik UMIK-målingen (bortsett fra nivå)
+    fixed = tests[0] - cal
+    d = (fixed - refs[0])[sel]
+    assert np.std(d) < 0.15
+    # Begrenset til ±15 dB
+    assert np.max(np.abs(C.derive_mic_calibration([room], [room - 40 * np.exp(-lf * 0.5)]))) <= 15 + 1e-12
+
+
+def test_mic_calibration_file_roundtrip():
+    lf = np.log2(C.FREQS / 20)
+    cal = np.clip(-6 * np.exp(-lf) + 1.5 * np.sin(lf), -15, 15)
+    text = C.format_calibration(cal)
+    with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as fh:
+        fh.write(text)
+    try:
+        back = C.load_calibration(fh.name)
+    finally:
+        os.unlink(fh.name)
+    assert np.max(np.abs(back - cal)) < 0.1, np.max(np.abs(back - cal))
+    try:
+        C.derive_mic_calibration([], [cal])
+        raise AssertionError("tom liste skal feile")
+    except ValueError:
+        pass
+
+
 def main():
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]
     with warnings.catch_warnings():

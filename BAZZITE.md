@@ -94,6 +94,17 @@ distrobox enter careq -- python3 python/careq.py fit --car tesla-premium --cal 9
 `--range MIN MAKS TRINN` setter samme område for alle bånd (overstyrer områdene i profilen). Bruk det for
 e-Golf når du har sjekket bilen, f.eks. `--range -9 9 1`.
 
+## Kalibrer telefonens mikrofon mot UMIK-1
+
+For å kunne måle bare med telefonen senere: spill sweepen, ta opp med UMIK-1 på et fast sted og deretter
+med telefonen (appens «Eksport» gir WAV-filene) med bunnmikrofonen på samme sted og samme volum.
+
+```bash
+distrobox enter careq -- python3 python/careq.py mikkal --cal 90deg.txt \
+    --ref opptak/kal_umik1.wav opptak/kal_umik2.wav --test tlf_1.wav tlf_2.wav --out tlf_kal.txt
+```
+Bruk `--cal tlf_kal.txt` for opptak tatt med telefonen. Ikke legg kalibreringsfila i repoet.
+
 ## Stua – RoomEQ (eksperimentelt, Powernode 2)
 
 PC-en kan spille sweepen selv over Bluetooth til Powernode-en mens den tar opp (`--play`),

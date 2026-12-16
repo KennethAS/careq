@@ -227,4 +227,28 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(Target.db(bassBoost: v.bass, tiltPerOct: v.tilt).map(abs).max()!, 0, accuracy: 1e-12)
         XCTAssertEqual(TargetPreset.standard.values(for: EQProfile.cars[0]).bass, EQProfile.cars[0].bassDefault)
     }
+
+    // MARK: egen mikrofonkalibrering
+
+    func testMicCalibrationRecoversDifference() throws {
+        let F = EQConst.freqs
+        let room: [Double] = F.map { f in let lf = log2(f / 20); return 3 * sin(lf * 1.7) + 0.5 * lf }
+        let phone: [Double] = F.map { f in -8 * exp(-log2(f / 20)) + 2 * exp(-pow(log2(f / 6000), 2) / 0.3) }
+        let refs = [room.map { $0 + 1 }, room.map { $0 + 1.2 }]
+        let tests = [zip(room, phone).map { $0 + $1 - 20 }, zip(room, phone).map { $0 + $1 - 20.3 }]
+        let cal = try XCTUnwrap(MicCalibration.derive(reference: refs, test: tests))
+        var sum = 0.0, n = 0
+        for i in F.indices where F[i] >= 200 && F[i] <= 2000 { sum += phone[i]; n += 1 }
+        let mean = sum / Double(n)
+        for i in F.indices where F[i] >= 100 && F[i] <= 16000 {
+            XCTAssertEqual(cal[i], phone[i] - mean, accuracy: 0.35, "\(F[i]) Hz")
+        }
+        XCTAssertNil(MicCalibration.derive(reference: [], test: tests))
+    }
+
+    func testMicCalibrationFileRoundTrip() throws {
+        let cal: [Double] = EQConst.freqs.map { f in let lf = log2(f / 20); return min(max(-6 * exp(-lf) + 1.5 * sin(lf), -15), 15) }
+        let back = try Calibration.parse(Calibration.format(cal))
+        for i in cal.indices { XCTAssertEqual(back[i], cal[i], accuracy: 0.1) }
+    }
 }
