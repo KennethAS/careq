@@ -110,7 +110,10 @@ python3 python/roomeq.py scan rom_siste.json            # romskanning eksportert
 `compare` rangerer etter det EQ-en *ikke* kan rette: ujevn bass (45–300 Hz) og dype hakk.
 
 **LiDAR-skanning** (iPhone/iPad Pro): Apples RoomPlan gir vegger, åpninger, dører, vinduer og møbler; på
-plantegningen drar du høyttalerne (V, H) og lytteplassen (●) på plass. Åpne løsninger håndteres: en retning
+plantegningen drar du høyttalerne (V, H) og lytteplassen (●) på plass. Knip for å zoome (opptil 15×), dra på tomt
+område for å flytte utsnittet, eller bruk knappene (+, −, tilbakestill, fullskjerm) for nøyaktig plassering i store
+rom. Har skanningen tatt feil av en vegg, trykker du på den for å bytte mellom heltrukken (vegg) og stiplet
+(åpning); rettelsen lagres i skanne-JSON-en med «Bruk mål». Åpne løsninger håndteres: en retning
 regnes som åpen når en åpning treffes først eller ingen vegg finnes innen 15 m; vegger lenger unna enn 4 m
 gir ingen merkbar veggrefleks. Appen varsler om asymmetri (vegg på én side, åpent på den andre).
 
