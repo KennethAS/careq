@@ -118,6 +118,7 @@ gir ingen merkbar veggrefleks. Appen varsler om asymmetri (vegg på én side, å
 
 - `tools/sjekk_sensitivt.py` stopper hemmeligheter, e-post, maskinstier, IP-adresser, serienumre,
   telefonnumre, VIN, lydopptak, romskanninger og PNG-metadata – i filer og i commit-meldinger.
+  GitHubs anonyme noreply-adresser (`…@users.noreply.github.com`, f.eks. i merge-commits fra GitHub) er godkjent.
 - Kjøres automatisk før hver push (`.githooks/pre-push`, aktiveres med `git config core.hooksPath .githooks`)
   og i GitHub Actions.
 - Egne ord som aldri skal ut (navn, adresse …): legg dem i `.git/info/sensitive-ord`, én per linje.
