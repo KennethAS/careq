@@ -35,6 +35,8 @@ final class ParityTests: XCTestCase {
         var respons: [ResponseFx]
         var tilpasning: [FitFx]
         var for_etter: [BeforeAfterFx]
+        var egen_maalkurve: CalFx
+        var ferdige_maalkurver: [String: [Double]]
     }
 
     static let fx: Fixture = {
@@ -141,5 +143,21 @@ final class ParityTests: XCTestCase {
                 }
             }
         }
+    }
+
+    func testCustomTarget() {
+        let c = Self.fx.egen_maalkurve
+        assertClose(Target.db(points: Curve.parse(c.tekst)), c.db, tol: 1e-7, "egen målkurve")
+    }
+
+    func testTargetPresets() {
+        let p = EQProfile.cars[0]
+        for preset in TargetPreset.allCases where preset != .standard {
+            let want = Self.fx.ferdige_maalkurver[preset.rawValue]!
+            let got = preset.values(for: p)
+            XCTAssertEqual([got.bass, got.tilt], want, preset.rawValue)
+        }
+        XCTAssertEqual(Set(Self.fx.ferdige_maalkurver.keys).union(["standard"]),
+                       Set(TargetPreset.allCases.map(\.rawValue)))
     }
 }

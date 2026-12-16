@@ -14,6 +14,8 @@ struct CarSession: Codable {
     var right: [Double]?
     var bassBoost: Double = 6
     var tilt: Double = 1
+    var customTarget: [Curve.Point]?  // egen målkurve (punkter), beholdes selv om en ferdig kurve velges
+    var useCustomTarget: Bool?        // true = bruk customTarget i stedet for bassløft/diskantfall
     // Stue
     var setups: [Setup] = []
     var roomLength: Double?
@@ -228,6 +230,7 @@ final class Store: ObservableObject {
         if session.historyID == nil { session.historyID = id }
         let p = session.profile
         var summary = String(format: "Avvik %.1f → %.1f dB", res.rmsBefore, res.rmsAfter)
+        if targetChoice != .preset(.standard) { summary += " · målkurve \(targetName)" }
         let v: Double? = verificationIsStale ? nil : verified.map { rmsToTarget($0) }
         if let v { summary += String(format: " · målt etterpå %.1f dB", v) }
         let firstDate: Date = history.first(where: { $0.id == id })?.date ?? Date()
@@ -241,7 +244,8 @@ final class Store: ObservableObject {
             bandNames: names, values: res.values,
             measured: m, expected: expected, target: target,
             verified: verificationIsStale ? nil : verified,
-            verifiedValues: verificationIsStale ? nil : session.verificationValues)
+            verifiedValues: verificationIsStale ? nil : session.verificationValues,
+            targetName: targetName)
         upsert(entry)
     }
 
@@ -294,7 +298,60 @@ final class Store: ObservableObject {
 
     // MARK: resultat
 
-    var target: [Double] { Target.db(bassBoost: session.bassBoost, tiltPerOct: session.tilt) }
+    var target: [Double] {
+        if session.useCustomTarget == true, let pts = session.customTarget, pts.count >= 2 {
+            return Target.db(points: pts)
+        }
+        return Target.db(bassBoost: session.bassBoost, tiltPerOct: session.tilt)
+    }
+
+    /// Valgt målkurve: en ferdig kurve, justert bassløft/diskantfall, eller en egen kurve.
+    enum TargetChoice: Hashable { case preset(TargetPreset), adjusted, custom }
+
+    var targetChoice: TargetChoice {
+        if session.useCustomTarget == true { return .custom }
+        for p in TargetPreset.allCases {
+            let v = p.values(for: session.profile)
+            if v.bass == session.bassBoost && v.tilt == session.tilt { return .preset(p) }
+        }
+        return .adjusted
+    }
+
+    var targetName: String {
+        switch targetChoice {
+        case .preset(let p): return p.title
+        case .adjusted: return "Justert (bass \(CQ.db(session.bassBoost)), diskantfall \(CQ.db(session.tilt)))"
+        case .custom: return "Egen"
+        }
+    }
+
+    func chooseTarget(_ c: TargetChoice) {
+        switch c {
+        case .preset(let p):
+            let v = p.values(for: session.profile)
+            session.bassBoost = v.bass
+            session.tilt = v.tilt
+            session.useCustomTarget = false
+        case .adjusted:
+            session.useCustomTarget = false
+        case .custom:
+            // Første gang: start fra kurven som gjelder nå, så den kan justeres punkt for punkt.
+            if (session.customTarget?.count ?? 0) < 2 { session.customTarget = Target.points(from: target) }
+            session.useCustomTarget = true
+        }
+    }
+
+    /// Leser en målkurve fra fil (linjer «frekvens dB», f.eks. en REW-målkurve).
+    func importTarget(_ url: URL) {
+        let ok = url.startAccessingSecurityScopedResource()
+        defer { if ok { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let pts = Curve.parse(try String(contentsOf: url, encoding: .utf8))
+            guard pts.count >= 2 else { message = "Fant ikke minst to linjer «frekvens dB» i fila."; return }
+            session.customTarget = pts.sorted { $0.hz < $1.hz }
+            session.useCustomTarget = true
+        } catch { message = error.localizedDescription }
+    }
 
     var measured: [Double]? {
         session.positions.isEmpty ? nil : Analysis.smooth(Analysis.powerAverage(session.positions), fraction: 3)

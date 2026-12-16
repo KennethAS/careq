@@ -167,6 +167,7 @@ struct HistoryDetailView: View {
         guard let p = entry.positions else { return nil }
         var s = "\(p) posisjoner rundt hodet."
         if let v = entry.rmsVerified { s += String(format: " Målt avvik etter innstilling: %.1f dB.", v) }
+        if let t = entry.targetName { s += " Målkurve: \(t)." }
         return s
     }
 

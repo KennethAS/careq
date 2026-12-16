@@ -42,6 +42,8 @@ struct HistoryEntry: Codable, Identifiable, Hashable {
     var verified: [Double]?
     /// Glidebryterverdiene som sto inne da «etter» ble målt.
     var verifiedValues: [Double]?
+    /// Navnet på målkurven (Standard, Flat, Litt bass, Justert …, Egen).
+    var targetName: String?
 }
 
 enum HistoryStore {

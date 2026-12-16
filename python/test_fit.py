@@ -193,6 +193,53 @@ def test_before_after():
     assert len(ba["octave_before_db"]) == len(ba["octaves_hz"]) == len(ba["octave_after_db"])
 
 
+# ---------------------------------------------------------------- målkurver
+
+def test_target_presets():
+    t, name = C.resolve_target(TESLA, "flat")
+    assert np.max(np.abs(t)) < 1e-12 and name.startswith("flat")
+    t, _ = C.resolve_target(TESLA, None)
+    assert np.allclose(t, C.target_db(TESLA.bass_default, TESLA.tilt_default))
+    t, _ = C.resolve_target(TESLA, "litt-bass")
+    assert np.allclose(t, C.target_db(3, 0.5))
+    # --bass/--tilt overstyrer den ferdige kurven
+    t, _ = C.resolve_target(TESLA, "flat", bass=4)
+    assert np.allclose(t, C.target_db(4, 0))
+
+
+def test_custom_target_file():
+    text = "* REW-målkurve\nFreq dB\n20 8\n100 6\n1000 0, kommentar\n10000 -4\n15000 -6\n"
+    with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as fh:
+        fh.write(text)
+    try:
+        t, name = C.resolve_target(TESLA, fh.name)
+        assert "egen" in name
+        assert abs(t[at(100)] - 6) < 0.05 and abs(t[at(1000)]) < 0.05 and abs(t[at(10000)] + 4) < 0.05
+        assert abs(t[0] - 8) < 1e-6 and abs(t[-1] + 6) < 1e-6
+        # Midt mellom 1 og 10 kHz i log-frekvens: halvveis mellom 0 og −4
+        assert abs(t[at(1000 * 10 ** 0.5)] + 2) < 0.05
+        try:
+            C.resolve_target(TESLA, fh.name, bass=3)
+            raise AssertionError("--bass med fil skal feile")
+        except ValueError:
+            pass
+    finally:
+        os.unlink(fh.name)
+    # Én linje er for lite; utenfor endepunktene er kurven flat
+    assert C.parse_curve("1000 3\n") == [(1000.0, 3.0)]
+    flat_ends = C.curve_on_grid([(200, 2), (2000, -2)])
+    assert flat_ends[0] == 2 and flat_ends[-1] == -2
+
+
+def test_fit_follows_target():
+    # Måling som er lik målkurven «litt-bass»: med den målkurven står alt på 0, med flat gir den bass ned
+    tgt_lb, _ = C.resolve_target(TESLA, "litt-bass")
+    r_lb = fit(TESLA, tgt_lb.copy(), tgt_lb)
+    assert all(v == 0 for v in r_lb["values"]), r_lb["values"]
+    r_flat = fit(TESLA, tgt_lb.copy(), C.target_db(0, 0))
+    assert r_flat["values"][0] + r_flat["values"][1] < 0, r_flat["values"]
+
+
 def main():
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]
     with warnings.catch_warnings():

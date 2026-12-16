@@ -38,6 +38,17 @@ KALIBRERING = "\n".join([
 ]) + "\n"
 
 
+# Egen målkurve (REW-format) med kommentar, komma og usortert rekkefølge.
+EGEN_MAALKURVE = "\n".join([
+    "* Syntetisk målkurve",
+    "20 8",
+    "1000, 0",
+    "100 6",
+    "10000 -4.5",
+    "15000 -6",
+]) + "\n"
+
+
 def syntetisk_kurve(seed: int) -> np.ndarray:
     """Glatt, deterministisk kurve i dB på FREQS (ingen tilfeldighet)."""
     lf = np.log2(C.FREQS / 20)
@@ -139,6 +150,8 @@ def bygg() -> dict:
         "respons": opptak,
         "tilpasning": fit_tilfeller(),
         "for_etter": for_etter_tilfeller(),
+        "egen_maalkurve": {"tekst": EGEN_MAALKURVE, "db": C.curve_on_grid(C.parse_curve(EGEN_MAALKURVE))},
+        "ferdige_maalkurver": {k: list(v) for k, v in C.TARGET_PRESETS.items() if v is not None},
     }
 
 

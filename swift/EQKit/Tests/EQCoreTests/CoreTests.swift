@@ -195,4 +195,36 @@ final class CoreTests: XCTestCase {
         for (k, v) in o.enumerated() where k != i { XCTAssertLessThan(v!, 0) }
         XCTAssertNil(Compare.octaves(m, target: t, lo: 200)[0])
     }
+
+    // MARK: målkurver
+
+    func testCustomTargetCurve() {
+        let pts = Curve.parse("* REW\nFreq dB\n20 8\n100 6\n1000 0, kommentar\n10000 -4\n15000 -6\n")
+        XCTAssertEqual(pts.count, 5)
+        let t = Target.db(points: pts)
+        let F = EQConst.freqs
+        func at(_ f: Double) -> Int { F.indices.min { abs(F[$0] - f) < abs(F[$1] - f) }! }
+        XCTAssertEqual(t[at(1000)], 0, accuracy: 0.05)
+        XCTAssertEqual(t[at(100)], 6, accuracy: 0.05)
+        XCTAssertEqual(t[0], 8, accuracy: 1e-9)
+        XCTAssertEqual(t[F.count - 1], -6, accuracy: 1e-9)
+        XCTAssertEqual(t[at(1000 * 10.0.squareRoot())], -2, accuracy: 0.05)
+    }
+
+    func testTargetPointsRoundTrip() {
+        let t = Target.db(bassBoost: 6, tiltPerOct: 1)
+        let pts = Target.points(from: t)
+        XCTAssertEqual(pts.map(\.hz), Target.editorFrequencies)
+        // Kurven bygd av punktene ligger nær originalen (innenfor 0,6 dB) i tilpasningsområdet
+        let back = Target.db(points: pts)
+        for i in EQConst.freqs.indices where EQConst.freqs[i] >= 40 && EQConst.freqs[i] <= 16000 {
+            XCTAssertEqual(back[i], t[i], accuracy: 0.6, "\(EQConst.freqs[i]) Hz")
+        }
+    }
+
+    func testTargetPresetFlat() {
+        let v = TargetPreset.flat.values(for: EQProfile.cars[0])
+        XCTAssertEqual(Target.db(bassBoost: v.bass, tiltPerOct: v.tilt).map(abs).max()!, 0, accuracy: 1e-12)
+        XCTAssertEqual(TargetPreset.standard.values(for: EQProfile.cars[0]).bass, EQProfile.cars[0].bassDefault)
+    }
 }

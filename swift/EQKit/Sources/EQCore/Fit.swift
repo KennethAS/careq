@@ -147,6 +147,43 @@ public enum Target {
                                    : [Double](repeating: 0, count: EQConst.freqs.count)
         return zip(EQConst.freqs, shelf).map { f, s in s - tiltPerOct * max(0, log2(f / 1000)) }
     }
+
+    /// Egen målkurve fra punkter (frekvens, dB), interpolert i log-frekvens. Nivået spiller ingen rolle.
+    public static func db(points: [Curve.Point]) -> [Double] { Curve.onGrid(points) }
+
+    /// Frekvensene en egen målkurve starter med i appen (punktene hentes fra kurven som gjelder da).
+    public static let editorFrequencies: [Double] = [20, 40, 80, 160, 315, 630, 1250, 2500, 5000, 10000, 20000]
+
+    /// Punktene til en kurve på gitteret, lest av ved gitte frekvenser (nærmeste gitterpunkt).
+    public static func points(from curve: [Double], at freqs: [Double] = editorFrequencies) -> [Curve.Point] {
+        let F = EQConst.freqs
+        return freqs.map { f in
+            var best = 0
+            for i in F.indices where abs(log(F[i] / f)) < abs(log(F[best] / f)) { best = i }
+            return Curve.Point(hz: f, db: (curve[best] * 10).rounded() / 10)
+        }
+    }
+}
+
+/// Ferdige målkurver (samme som TARGET_PRESETS i eqcore.py). `standard` bruker profilens verdier.
+public enum TargetPreset: String, CaseIterable, Codable, Identifiable {
+    case standard, flat, littBass = "litt-bass"
+    public var id: String { rawValue }
+    public var title: String {
+        switch self {
+        case .standard: return "Standard"
+        case .flat: return "Flat"
+        case .littBass: return "Litt bass"
+        }
+    }
+    /// (bassløft, diskantfall) for profilen.
+    public func values(for p: EQProfile) -> (bass: Double, tilt: Double) {
+        switch self {
+        case .standard: return (p.bassDefault, p.tiltDefault)
+        case .flat: return (0, 0)
+        case .littBass: return (3, 0.5)
+        }
+    }
 }
 
 // MARK: - Tilpasning (samme algoritme som careq.py: fit_eq)

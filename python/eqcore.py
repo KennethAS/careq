@@ -12,6 +12,7 @@ from __future__ import annotations
 import copy
 import json
 import math
+import os
 import sys
 from dataclasses import dataclass, field
 
@@ -146,25 +147,40 @@ def power_average(dbs: list[np.ndarray]) -> np.ndarray:
     return 10 * np.log10(np.mean([10 ** (d / 10) for d in dbs], axis=0))
 
 
+def parse_curve(text: str) -> list[tuple[float, float]]:
+    """Leser linjer «frekvens dB [mer]» (tab, mellomrom eller komma). Overskrifter, tekst og
+    frekvens 0 hoppes over. Samme format som miniDSP-kalibreringsfiler og REW-målkurver."""
+    pts = []
+    for line in text.splitlines():
+        parts = line.replace(",", " ").split()
+        if len(parts) < 2:
+            continue
+        try:
+            a, b = float(parts[0]), float(parts[1])
+        except ValueError:
+            continue
+        if a > 0:
+            pts.append((a, b))
+    return pts
+
+
+def curve_on_grid(points: list[tuple[float, float]]) -> np.ndarray:
+    """Interpolerer punktene lineært i log-frekvens til FREQS; flatt utenfor endepunktene."""
+    if len(points) < 2:
+        raise ValueError("Trenger minst to punkter (frekvens dB).")
+    fr = np.array([p[0] for p in points], dtype=float)
+    db = np.array([p[1] for p in points], dtype=float)
+    order = np.argsort(fr, kind="stable")
+    return np.interp(np.log(FREQS), np.log(fr[order]), db[order])
+
+
 def load_calibration(path: str) -> np.ndarray:
     """miniDSP-kalibreringsfil (frekvens dB [fase]). Returnerer korreksjon på FREQS."""
-    fr, db = [], []
     with open(path, encoding="utf-8", errors="ignore") as fh:
-        for line in fh:
-            parts = line.replace(",", " ").split()
-            if len(parts) < 2:
-                continue
-            try:
-                a, b = float(parts[0]), float(parts[1])
-            except ValueError:
-                continue
-            fr.append(a)
-            db.append(b)
-    if len(fr) < 2:
+        pts = parse_curve(fh.read())
+    if len(pts) < 2:
         raise ValueError("Fant ingen gyldige linjer i kalibreringsfilen.")
-    fr, db = np.array(fr), np.array(db)
-    order = np.argsort(fr)
-    return np.interp(np.log(FREQS), np.log(fr[order]), db[order])
+    return curve_on_grid(pts)
 
 
 # ---------------------------------------------------------------- bilprofiler
@@ -252,6 +268,38 @@ def target_db(bass_boost: float = 6.0, tilt_per_oct: float = 1.0) -> np.ndarray:
     shelf = _biquad_db("lowshelf", 120, bass_boost, 0.6) if bass_boost else 0 * FREQS
     tilt = -tilt_per_oct * np.maximum(0, np.log2(FREQS / 1000))
     return shelf + tilt
+
+
+# Ferdige målkurver: (bassløft, diskantfall). «standard» bruker profilens verdier.
+TARGET_PRESETS: dict[str, tuple[float, float] | None] = {
+    "standard": None,
+    "flat": (0.0, 0.0),
+    "litt-bass": (3.0, 0.5),
+}
+
+
+def load_target(path: str) -> np.ndarray:
+    """Egen målkurve fra fil: linjer «frekvens dB» (som en REW-målkurve). Nivået spiller ingen rolle."""
+    with open(path, encoding="utf-8", errors="ignore") as fh:
+        pts = parse_curve(fh.read())
+    if len(pts) < 2:
+        raise ValueError(f"Fant ikke minst to linjer «frekvens dB» i {path}.")
+    return curve_on_grid(pts)
+
+
+def resolve_target(prof: "EQProfile", name: str | None = None, bass: float | None = None,
+                   tilt: float | None = None) -> tuple[np.ndarray, str]:
+    """Målkurven for fit: en ferdig kurve (TARGET_PRESETS) eller en fil, ev. med eget bassløft/diskantfall.
+    Returnerer (kurve, beskrivelse)."""
+    name = name or "standard"
+    if name not in TARGET_PRESETS:
+        if bass is not None or tilt is not None:
+            raise ValueError("--bass/--tilt kan ikke brukes sammen med en egen målkurve fra fil.")
+        return load_target(name), f"egen ({os.path.basename(name)})"
+    preset = TARGET_PRESETS[name] or (prof.bass_default, prof.tilt_default)
+    b = preset[0] if bass is None else bass
+    t = preset[1] if tilt is None else tilt
+    return target_db(b, t), f"{name} (bassløft {b:+g} dB, diskantfall {t:g} dB/okt)"
 
 
 # ---------------------------------------------------------------- tilpasning
@@ -414,10 +462,12 @@ def cmd_fit(a):
         print("MERK: båndformene er gjetninger. Mål dem med --reference og --band for best resultat.")
 
     shapes = [band_shape(prof, b) for b in prof.bands]
-    bass = prof.bass_default if a.bass is None else a.bass
-    tilt = prof.tilt_default if a.tilt is None else a.tilt
     lo = prof.fit_lo if a.fit_lo is None else a.fit_lo
-    tgt = target_db(bass, tilt)
+    try:
+        tgt, tgt_name = resolve_target(prof, a.target, a.bass, a.tilt)
+    except (ValueError, OSError) as e:
+        sys.exit(str(e))
+    print(f"Målkurve: {tgt_name}")
     res = fit_eq(measured, tgt, shapes, prof.vmin, prof.vmax, prof.step, lo=lo, limits=prof.limits())
 
     print(f"\n{prof.title} – anbefalte innstillinger:")
@@ -445,7 +495,7 @@ def cmd_fit(a):
             "profile": prof.key, "settings": dict(zip([b.name for b in prof.bands], res["values"])),
             "rms_before_db": res["rms_before_db"], "rms_after_db": res["rms_after_db"],
             "freqs": FREQS.tolist(), "measured_db": measured.tolist(),
-            "corrected_db": res["corrected"].tolist(), "target_db": tgt.tolist(),
+            "corrected_db": res["corrected"].tolist(), "target_db": tgt.tolist(), "target": tgt_name,
         }
         if after is not None:
             out["after_db"] = after.tolist()
@@ -512,6 +562,9 @@ def add_common_commands(sub, profiles: dict[str, EQProfile], profile_flag: str, 
     f.add_argument("--range", nargs=3, type=float, metavar=("MIN", "MAX", "TRINN"),
                    help=f"glidebryterområde {what} for alle bånd, f.eks. -6 6 0.5 "
                         "(overstyrer egne områder per bånd i profilen)")
+    f.add_argument("--target", metavar="NAVN|FIL",
+                   help="målkurve: " + ", ".join(TARGET_PRESETS) + " (standard = profilens), "
+                        "eller en fil med linjer «frekvens dB»")
     f.add_argument("--bass", type=float, help="bassløft i målkurven (dB); standard fra profilen")
     f.add_argument("--tilt", type=float, help="fall per oktav over 1 kHz (dB); standard fra profilen")
     f.add_argument("--fit-lo", type=float, help="laveste frekvens i tilpasningen (Hz)")

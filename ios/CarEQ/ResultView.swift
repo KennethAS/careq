@@ -62,22 +62,62 @@ struct ResultView: View {
     }
 
     private var targetCard: some View {
-        VStack(spacing: 0) {
-            Stepper(value: $store.session.bassBoost, in: 0...12, step: 1) {
-                stepperLabel("Bassløft i målkurven", "\(CQ.db(store.session.bassBoost)) dB")
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Målkurve").font(.footnote).foregroundStyle(CQ.muted)
+                .padding(.bottom, 8)
+            Picker("Målkurve", selection: targetChoice) {
+                ForEach(TargetPreset.allCases) { p in
+                    Text(p.title).tag(Store.TargetChoice.preset(p))
+                }
+                Text("Egen").tag(Store.TargetChoice.custom)
             }
-            .padding(.vertical, 10)
-            CQDivider()
-            Stepper(value: $store.session.tilt, in: 0...3, step: 0.5) {
-                stepperLabel("Diskantfall", "\(CQ.db(store.session.tilt)) dB/okt")
+            .pickerStyle(.segmented)
+            .padding(.bottom, 6)
+            if store.targetChoice == .custom {
+                NavigationLink {
+                    TargetEditorView(store: store)
+                } label: {
+                    HStack {
+                        stepperLabel("Egen målkurve", "\(store.session.customTarget?.count ?? 0) punkter")
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(CQ.muted)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.vertical, 10)
+            } else {
+                Stepper(value: $store.session.bassBoost, in: -3...12, step: 1) {
+                    stepperLabel("Bassløft i målkurven", "\(CQ.db(store.session.bassBoost)) dB")
+                }
+                .padding(.vertical, 10)
+                CQDivider()
+                Stepper(value: $store.session.tilt, in: 0...3, step: 0.5) {
+                    stepperLabel("Diskantfall", "\(CQ.db(store.session.tilt)) dB/okt")
+                }
+                .padding(.vertical, 10)
             }
-            .padding(.vertical, 10)
-            Text("Juster etter smak. Lytt alltid selv – målkurven er et utgangspunkt.")
+            Text(targetHelp)
                 .font(.footnote).foregroundStyle(CQ.muted)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 6)
         }
         .cqCard(padding: 16)
+    }
+
+    private var targetChoice: Binding<Store.TargetChoice> {
+        Binding(get: { store.targetChoice }, set: { store.chooseTarget($0) })
+    }
+
+    private var targetHelp: String {
+        switch store.targetChoice {
+        case .preset(.standard): return "Standard: bassløft og diskantfall som passer de fleste i \(profile.room ? "stue" : "bil"). Juster etter smak – lytt alltid selv."
+        case .preset(.flat): return "Flat: nøytral, uten bassløft og diskantfall. Låter ofte tynt og skarpt i bil."
+        case .preset(.littBass): return "Litt bass: halvparten av standard bassløft og diskantfall."
+        case .adjusted: return "Justert: egne verdier for bassløft og diskantfall."
+        case .custom: return "Egen: tegn kurven punkt for punkt, eller importer en målkurve (frekvens dB per linje, f.eks. fra REW)."
+        }
     }
 
     private func stepperLabel(_ title: String, _ value: String) -> some View {

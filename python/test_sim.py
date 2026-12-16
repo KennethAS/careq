@@ -254,6 +254,19 @@ def main():
           f"(forventet {res_cli['rms_after_db']:.2f})")
     assert ba_cli["rms_after_db"] < ba_cli["rms_before_db"]
     assert abs(ba_cli["rms_after_db"] - res_cli["rms_after_db"]) < 1.0
+    # Målkurve: flat og egen fil
+    careq.main(["fit", "--car", "tesla-premium", "--positions", *paths, "--cal", calpath,
+                "--reference", ref_p, "--band", *band_p, "--target", "flat", "--json", out])
+    j = json.load(open(out))
+    assert max(abs(v) for v in j["target_db"]) < 1e-12 and j["target"].startswith("flat")
+    tfil = os.path.join(tmp, "maalkurve.txt")
+    with open(tfil, "w") as fh:
+        fh.write("20 4\n200 4\n1000 0\n20000 -3\n")
+    careq.main(["fit", "--car", "tesla-premium", "--positions", *paths, "--cal", calpath,
+                "--reference", ref_p, "--band", *band_p, "--target", tfil, "--json", out])
+    j = json.load(open(out))
+    assert abs(j["target_db"][0] - 4) < 1e-9 and "egen" in j["target"]
+    print(f"[9c] CLI egen målkurve: {j['settings']}")
     # --range overstyrer alle bånd
     careq.main(["fit", "--car", "tesla-premium", "--positions", *paths, "--cal", calpath,
                 "--reference", ref_p, "--band", *band_p, "--range", "-6", "6", "0.5", "--json", out])
