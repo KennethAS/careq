@@ -184,7 +184,8 @@ public enum Analysis {
 
     /// 1/fraction-oktav glatting (effektmidling).
     public static func smooth(_ db: [Double], fraction: Double) -> [Double] {
-        let half = Int((EQConst.ppo / fraction / 2).rounded())
+        // «Half to even» som Pythons round(): 1/48 oktav gir half = 0, altså ingen glatting.
+        let half = Int((EQConst.ppo / fraction / 2).rounded(.toNearestOrEven))
         guard half >= 1 else { return db }
         let p = db.map { pow(10, $0 / 10) }
         let n = p.count
