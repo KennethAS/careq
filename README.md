@@ -133,4 +133,5 @@ Python og Swift er samme algoritme. `python/paritet.py` regner ut svaret for syn
 biquad, målkurve, glatting, kalibreringsfil, dekonvolusjon og ni tilpasninger for Tesla og e-Golf), og
 `ParityTests` i Swift sjekker at appen gir det samme. Endres algoritmen med vilje: kjør
 `python3 python/paritet.py --skriv`, og sørg for at begge språk blir grønne. `test_paritet.py` feiler hvis
-fasiten er utdatert. Arbeidsreglene for endringer står i [CLAUDE.md](CLAUDE.md).
+fasiten er utdatert. Begge språk runder av «half to even» (som `round()` i Python), slik at
+glatting på 1/48 oktav betyr ingen glatting i begge. Arbeidsreglene for endringer står i [CLAUDE.md](CLAUDE.md).

@@ -90,6 +90,7 @@ final class CoreTests: XCTestCase {
         }
         let x = F.indices.map { sin(Double($0) / 7) }
         XCTAssertEqual(Analysis.smooth(x, fraction: 200), x)
+        XCTAssertEqual(Analysis.smooth(x, fraction: 48), x)   // 1/48 oktav = gitteret: ingen glatting (som Python)
         XCTAssertTrue(zip(Analysis.powerAverage([x, x, x]), x).allSatisfy { abs($0 - $1) < 1e-9 })
         let pa = Analysis.powerAverage([x, x.map { $0 - 10 }])
         XCTAssertTrue(zip(pa, x).allSatisfy { abs($0 - ($1 + 10 * log10(0.55))) < 1e-9 })

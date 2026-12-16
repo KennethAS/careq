@@ -59,6 +59,7 @@ def test_smooth_and_average():
         assert np.max(np.abs(C.smooth_db(flat, fr) - flat)) < 1e-9
     x = np.sin(np.arange(C.FREQS.size) / 7.0)
     assert np.array_equal(C.smooth_db(x, 200), x)          # mindre enn ett gitterpunkt: uendret
+    assert np.array_equal(C.smooth_db(x, 48), x)           # 1/48 oktav = gitteret: ingen glatting (som Swift)
     assert np.max(np.abs(C.power_average([x, x, x]) - x)) < 1e-9
     # to like kurver, 10 dB fra hverandre: effektsnitt = høyeste + 10*log10((1 + 0,1) / 2)
     pa = C.power_average([x, x - 10])
