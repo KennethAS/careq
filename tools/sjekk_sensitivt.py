@@ -56,6 +56,7 @@ TILLATT = [
     (r"tools/sjekk_sensitivt\.py$", r".*"),                       # denne fila definerer mønstrene
     (r"python/test_sim\.py$", r"SERNO: 7000000|Sens Factor"),       # oppdiktet testfil
     (r".*", r"noreply@(anthropic\.com|github\.com)"),
+    (r".*", r"@users\.noreply\.github\.com"),                     # GitHubs anonyme adresse (f.eks. merge-commits)
     (r".*", r"\b(?:0|1|2)\.\d+\.\d+\.\d+\b"),                        # versjonsnumre som ligner IP
     (r"BAZZITE\.md$", r"registry\.fedoraproject\.org"),
 ]

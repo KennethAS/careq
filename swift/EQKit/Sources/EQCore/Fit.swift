@@ -172,7 +172,9 @@ public enum Fitter {
         // Område per bånd (limits), ellers vmin/vmax for alle
         let lim = limits ?? Array(repeating: (min: vmin, max: vmax), count: nk)
         precondition(lim.count == nk, "limits må ha ett område per bånd")
-        let smin = lim.map { ($0.min / step).rounded() }, smax = lim.map { ($0.max / step).rounded() }
+        // Avrunding «half to even», som round() og np.round i Python.
+        let smin = lim.map { ($0.min / step).rounded(.toNearestOrEven) }
+        let smax = lim.map { ($0.max / step).rounded(.toNearestOrEven) }
 
         func residual(_ g: [Double]) -> [Double] {
             var r = (0..<np).map { m[$0] - t[$0] }
@@ -202,7 +204,7 @@ public enum Fitter {
             }
         }
         // Diskret finjustering
-        var gi = (0..<nk).map { min(max(g[$0].rounded(), smin[$0]), smax[$0]) }
+        var gi = (0..<nk).map { min(max(g[$0].rounded(.toNearestOrEven), smin[$0]), smax[$0]) }
         var best = cost(gi).0
         var improved = true
         while improved {
