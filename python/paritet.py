@@ -88,6 +88,20 @@ def fit_tilfeller():
     return ut
 
 
+def for_etter_tilfeller():
+    """Før/etter mot målkurven (rms_to_target og octave_deviation), også med oktaver utenfor området."""
+    ut = []
+    for bass, tilt, lo, seed in [(6, 1, C.FIT_LO, 6), (3, 0.8, 45.0, 7), (0, 0, 200.0, 8)]:
+        tgt = C.target_db(bass, tilt)
+        for_ = tgt + syntetisk_kurve(seed) + 4.0
+        etter = tgt + 0.3 * syntetisk_kurve(seed + 1) - 2.0
+        ut.append({"bass": bass, "tilt": tilt, "lo": lo, "foer": for_, "etter": etter,
+                   "rms_foer": C.rms_to_target(for_, tgt, lo), "rms_etter": C.rms_to_target(etter, tgt, lo),
+                   "oktaver_foer": C.octave_deviation(for_, tgt, lo),
+                   "oktaver_etter": C.octave_deviation(etter, tgt, lo)})
+    return ut
+
+
 def bygg() -> dict:
     sweep = C.make_sweep()
     idx = [0, 1, 1000, 2399, 2400, 100000, 200000, sweep.size - 481, sweep.size - 1]
@@ -124,6 +138,7 @@ def bygg() -> dict:
         "kalibrering": {"tekst": KALIBRERING, "db": cal},
         "respons": opptak,
         "tilpasning": fit_tilfeller(),
+        "for_etter": for_etter_tilfeller(),
     }
 
 
@@ -132,6 +147,8 @@ def bygg() -> dict:
 # sjekk_sensitivt.py kan forveksle med VIN eller telefonnummer.
 
 def _tall(x) -> str:
+    if x is None:
+        return "null"
     if isinstance(x, (bool, np.bool_)):
         return "true" if x else "false"
     if isinstance(x, (int, np.integer)):

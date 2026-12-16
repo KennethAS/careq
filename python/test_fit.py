@@ -161,6 +161,38 @@ def test_fit_deterministic():
     assert a["steps"] == b["steps"] and a["rms_after_db"] == b["rms_after_db"]
 
 
+# ---------------------------------------------------------------- før/etter
+
+def test_rms_to_target_ignores_level():
+    tgt = C.target_db(6, 1)
+    assert C.rms_to_target(tgt + 7.5, tgt) < 1e-12
+    bump = tgt + 3 * np.exp(-((np.log2(C.FREQS / 1000)) ** 2) / 0.1)
+    assert abs(C.rms_to_target(bump + 4, tgt) - C.rms_to_target(bump, tgt)) < 1e-12
+    # Samme mål som tilpasningen bruker for «før»
+    r = fit(TESLA, bump, tgt)
+    assert abs(r["rms_before_db"] - C.rms_to_target(bump, tgt)) < 1e-9
+
+
+def test_octave_deviation():
+    tgt = C.target_db(6, 1)
+    # +6 dB i oktaven rundt 1 kHz (resten flatt): oktav 1 kHz positiv, de andre negative (nivå fjernet)
+    m = tgt + np.where((C.FREQS >= 1000 / np.sqrt(2)) & (C.FREQS < 1000 * np.sqrt(2)), 6.0, 0.0)
+    o = C.octave_deviation(m, tgt)
+    i = C.OCTAVE_CENTERS.index(1000.0)
+    assert o[i] > 4 and all(v < 0 for k, v in enumerate(o) if k != i), o
+    # Oktaver utenfor tilpasningsområdet er None
+    assert C.octave_deviation(m, tgt, lo=200)[0] is None
+
+
+def test_before_after():
+    tgt = C.target_db(6, 1)
+    before = tgt + 0.4 * np.sin(np.log2(C.FREQS) * 3)
+    after = tgt + 0.1 * np.sin(np.log2(C.FREQS) * 3)
+    ba = C.before_after(before, after, tgt)
+    assert ba["rms_after_db"] < ba["rms_before_db"]
+    assert len(ba["octave_before_db"]) == len(ba["octaves_hz"]) == len(ba["octave_after_db"])
+
+
 def main():
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]
     with warnings.catch_warnings():

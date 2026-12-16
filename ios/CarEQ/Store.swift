@@ -8,7 +8,8 @@ struct CarSession: Codable {
     var reference: [Double]?          // flat EQ, fast mikrofonplass
     var bandValueUsed: [Double?] = [] // glidebryterverdi brukt ved båndmåling
     var positions: [[Double]] = []    // flat EQ, flere plasser rundt hodet
-    var verification: [[Double]] = [] // med anbefalt EQ
+    var verification: [[Double]] = [] // med anbefalt EQ («etter»)
+    var verificationValues: [Double]? // glidebryterverdiene som var anbefalt da «etter» ble målt
     var left: [Double]?
     var right: [Double]?
     var bassBoost: Double = 6
@@ -165,7 +166,14 @@ final class Store: ObservableObject {
                 session.profile.bands[k].measuredShapePerStep = diff.map { $0 / steps }
                 session.bandValueUsed[k] = v
             case .position: session.positions.append(db)
-            case .verification: session.verification.append(db)
+            case .verification:
+                // Ny anbefaling siden forrige «etter»-måling: de gamle målingene hører til andre innstillinger.
+                let now = result?.values
+                if session.verificationValues != now {
+                    session.verification = []
+                    session.verificationValues = now
+                }
+                session.verification.append(db)
             case .left: session.left = db
             case .right: session.right = db
             case .setup(let name):
@@ -220,7 +228,7 @@ final class Store: ObservableObject {
         if session.historyID == nil { session.historyID = id }
         let p = session.profile
         var summary = String(format: "Avvik %.1f → %.1f dB", res.rmsBefore, res.rmsAfter)
-        let v: Double? = verified.map { rmsToTarget($0) }
+        let v: Double? = verificationIsStale ? nil : verified.map { rmsToTarget($0) }
         if let v { summary += String(format: " · målt etterpå %.1f dB", v) }
         let firstDate: Date = history.first(where: { $0.id == id })?.date ?? Date()
         let offset: Double = res.levelOffset
@@ -231,7 +239,9 @@ final class Store: ObservableObject {
             profileKey: p.key, profileTitle: p.title, summary: summary,
             positions: session.positions.count, rmsBefore: res.rmsBefore, rmsAfter: res.rmsAfter, rmsVerified: v,
             bandNames: names, values: res.values,
-            measured: m, expected: expected, target: target)
+            measured: m, expected: expected, target: target,
+            verified: verificationIsStale ? nil : verified,
+            verifiedValues: verificationIsStale ? nil : session.verificationValues)
         upsert(entry)
     }
 
@@ -294,6 +304,24 @@ final class Store: ObservableObject {
         session.verification.isEmpty ? nil : Analysis.smooth(Analysis.powerAverage(session.verification), fraction: 3)
     }
 
+    /// Anbefalingen er endret (ny målkurve, nye målinger) etter at «etter» ble målt.
+    var verificationIsStale: Bool {
+        guard !session.verification.isEmpty, let used = session.verificationValues else { return false }
+        return used != result?.values
+    }
+
+    /// Før/etter per oktav (avvik fra målkurven, nivå fjernet). nil før «etter» er målt.
+    var beforeAfterOctaves: [(hz: Double, before: Double, after: Double)]? {
+        guard let m = measured, let v = verified else { return nil }
+        let lo = session.profile.fitLo
+        let b = Compare.octaves(m, target: target, lo: lo), a = Compare.octaves(v, target: target, lo: lo)
+        var rows: [(hz: Double, before: Double, after: Double)] = []
+        for (i, hz) in Compare.octaveCenters.enumerated() {
+            if let x = b[i], let y = a[i] { rows.append((hz, x, y)) }
+        }
+        return rows
+    }
+
     var result: FitResult? {
         guard let m = measured else { return nil }
         let p = session.profile
@@ -348,10 +376,6 @@ final class Store: ObservableObject {
 
     /// RMS-avvik fra målkurven etter fjerning av nivå.
     func rmsToTarget(_ m: [Double]) -> Double {
-        let lo = session.profile.fitLo
-        let idx = EQConst.freqs.indices.filter { EQConst.freqs[$0] >= lo && EQConst.freqs[$0] <= EQConst.fitHi }
-        let r = idx.map { m[$0] - target[$0] }
-        let mu = r.reduce(0.0, +) / Double(r.count)
-        return sqrt(r.reduce(0.0) { $0 + ($1 - mu) * ($1 - mu) } / Double(r.count))
+        Compare.rms(m, target: target, lo: session.profile.fitLo)
     }
 }

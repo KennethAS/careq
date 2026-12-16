@@ -38,6 +38,10 @@ struct HistoryEntry: Codable, Identifiable, Hashable {
     /// Forventet respons med anbefalt EQ.
     var expected: [Double]?
     var target: [Double]?
+    /// Målt med anbefalt EQ innstilt («etter»), glattet snitt.
+    var verified: [Double]?
+    /// Glidebryterverdiene som sto inne da «etter» ble målt.
+    var verifiedValues: [Double]?
 }
 
 enum HistoryStore {

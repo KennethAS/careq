@@ -160,6 +160,13 @@ def main():
         return float(np.sqrt(np.mean((r - r.mean()) ** 2)))
 
     rb, ra = rms_to_target(measured), rms_to_target(after)
+    assert abs(rb - C.rms_to_target(measured, tgt)) < 1e-9 and abs(ra - C.rms_to_target(after, tgt)) < 1e-9
+    ba = C.before_after(measured, after, tgt)
+    print("[5b] Før/etter per oktav: " + ", ".join(
+        f"{fc:g}: {b:+.1f}→{a:+.1f}" for fc, b, a in zip(ba["octaves_hz"], ba["octave_before_db"], ba["octave_after_db"])))
+    # Etter er samlet mye nærmere målkurven per oktav
+    sb = sum(abs(v) for v in ba["octave_before_db"]); sa = sum(abs(v) for v in ba["octave_after_db"])
+    assert sa < 0.6 * sb, (sb, sa)
     rb1, ra1 = rms_to_target(measured, 1), rms_to_target(after, 1)
     print(f"[5] Verifisert i simulert bil: RMS 1/3 okt {rb:.2f} -> {ra:.2f} dB, "
           f"grov tonebalanse (1 okt) {rb1:.2f} -> {ra1:.2f} dB")
@@ -235,6 +242,18 @@ def main():
     assert list(settings) == [b.name for b in prof.bands]
     for (name, v), (a, b) in zip(settings.items(), prof.limits()):
         assert a <= v <= b, (name, v, a, b)
+    # Før/etter i CLI: opptak med de anbefalte innstillingene
+    res_cli = json.load(open(out))
+    steps_cli = [int(round(v / STEP)) for v in settings.values()]
+    after_p = [wav(f"t_etter{i}.wav", lambda f: true_eq_db(f, steps_cli)) for i in range(3)]
+    careq.main(["fit", "--car", "tesla-premium", "--positions", *paths, "--cal", calpath,
+                "--reference", ref_p, "--band", *band_p, "--after", *after_p, "--json", out,
+                "--plot", os.path.join(tmp, "for_etter.png")])
+    ba_cli = json.load(open(out))["before_after"]
+    print(f"[9b] CLI før/etter: {ba_cli['rms_before_db']:.2f} -> {ba_cli['rms_after_db']:.2f} dB "
+          f"(forventet {res_cli['rms_after_db']:.2f})")
+    assert ba_cli["rms_after_db"] < ba_cli["rms_before_db"]
+    assert abs(ba_cli["rms_after_db"] - res_cli["rms_after_db"]) < 1.0
     # --range overstyrer alle bånd
     careq.main(["fit", "--car", "tesla-premium", "--positions", *paths, "--cal", calpath,
                 "--reference", ref_p, "--band", *band_p, "--range", "-6", "6", "0.5", "--json", out])

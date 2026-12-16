@@ -175,4 +175,24 @@ final class CoreTests: XCTestCase {
             }
         }
     }
+
+    // MARK: før/etter
+
+    func testCompareIgnoresLevel() {
+        let t = Target.db(bassBoost: 6, tiltPerOct: 1)
+        XCTAssertLessThan(Compare.rms(t.map { $0 + 7.5 }, target: t), 1e-12)
+        let bump: [Double] = zip(EQConst.freqs, t).map { f, v in v + 3 * exp(-pow(log2(f / 1000), 2) / 0.1) }
+        XCTAssertEqual(Compare.rms(bump.map { $0 + 4 }, target: t), Compare.rms(bump, target: t), accuracy: 1e-12)
+    }
+
+    func testCompareOctaves() {
+        let t = Target.db(bassBoost: 6, tiltPerOct: 1)
+        let r2 = 2.0.squareRoot()
+        let m: [Double] = zip(EQConst.freqs, t).map { f, v in (f >= 1000 / r2 && f < 1000 * r2) ? v + 6 : v }
+        let o = Compare.octaves(m, target: t)
+        let i = Compare.octaveCenters.firstIndex(of: 1000)!
+        XCTAssertGreaterThan(o[i]!, 4)
+        for (k, v) in o.enumerated() where k != i { XCTAssertLessThan(v!, 0) }
+        XCTAssertNil(Compare.octaves(m, target: t, lo: 200)[0])
+    }
 }

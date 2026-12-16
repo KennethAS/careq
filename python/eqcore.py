@@ -324,6 +324,48 @@ def fit_eq(measured: np.ndarray, target: np.ndarray, shapes: list[np.ndarray],
     }
 
 
+# ---------------------------------------------------------------- før/etter
+
+OCTAVE_CENTERS = (63.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0)
+
+
+def deviation_db(curve: np.ndarray, target: np.ndarray, lo: float = FIT_LO, hi: float = FIT_HI) -> np.ndarray:
+    """Avvik fra målkurven på hele FREQS, med nivået (snittet i lo–hi) trukket fra."""
+    sel = (FREQS >= lo) & (FREQS <= hi)
+    d = curve - target
+    return d - float(np.mean(d[sel]))
+
+
+def rms_to_target(curve: np.ndarray, target: np.ndarray, lo: float = FIT_LO, hi: float = FIT_HI) -> float:
+    """RMS-avvik fra målkurven i lo–hi etter at nivået er fjernet (samme mål som fit_eq bruker)."""
+    sel = (FREQS >= lo) & (FREQS <= hi)
+    return float(math.sqrt(np.mean(deviation_db(curve, target, lo, hi)[sel] ** 2)))
+
+
+def octave_deviation(curve: np.ndarray, target: np.ndarray, lo: float = FIT_LO,
+                     hi: float = FIT_HI) -> list[float | None]:
+    """Gjennomsnittlig avvik (dB, nivå fjernet) per oktav rundt OCTAVE_CENTERS.
+    Positivt = for sterkt. None når oktaven ligger utenfor lo–hi."""
+    d = deviation_db(curve, target, lo, hi)
+    out = []
+    for fc in OCTAVE_CENTERS:
+        sel = (FREQS >= max(lo, fc / math.sqrt(2))) & (FREQS < min(hi, fc * math.sqrt(2)))
+        out.append(float(np.mean(d[sel])) if np.any(sel) else None)
+    return out
+
+
+def before_after(before: np.ndarray, after: np.ndarray, target: np.ndarray,
+                 lo: float = FIT_LO, hi: float = FIT_HI) -> dict:
+    """Sammenligner måling uten EQ (før) og med anbefalt EQ innstilt (etter) mot målkurven."""
+    return {
+        "rms_before_db": rms_to_target(before, target, lo, hi),
+        "rms_after_db": rms_to_target(after, target, lo, hi),
+        "octaves_hz": list(OCTAVE_CENTERS),
+        "octave_before_db": octave_deviation(before, target, lo, hi),
+        "octave_after_db": octave_deviation(after, target, lo, hi),
+    }
+
+
 def balance_db(left: np.ndarray, right: np.ndarray) -> float:
     """Positivt = venstre høyttalere er sterkere ved mikrofonen."""
     sel = (FREQS >= 250) & (FREQS <= 4000)
@@ -384,6 +426,20 @@ def cmd_fit(a):
     print(f"\nAvvik fra målkurven (RMS, {lo:.0f}–{FIT_HI/1000:.0f} kHz): "
           f"{res['rms_before_db']:.1f} dB -> {res['rms_after_db']:.1f} dB")
 
+    after = None
+    if a.after:
+        after = smooth_db(power_average([_measure(p, cal) for p in a.after]), a.smoothing)
+        ba = before_after(measured, after, tgt, lo)
+        print(f"\nFør/etter (målt, {len(a.after)} opptak med EQ innstilt): "
+              f"{ba['rms_before_db']:.1f} dB -> {ba['rms_after_db']:.1f} dB "
+              f"(forventet {res['rms_after_db']:.1f} dB)")
+        print("  Oktav      Før    Etter   (avvik fra målkurven, + = for sterkt)")
+        for fc, b, e in zip(ba["octaves_hz"], ba["octave_before_db"], ba["octave_after_db"]):
+            if b is None:
+                continue
+            name = f"{fc / 1000:g} kHz" if fc >= 1000 else f"{fc:g} Hz"
+            print(f"  {name:<8} {b:+5.1f}  {e:+5.1f}")
+
     if a.json:
         out = {
             "profile": prof.key, "settings": dict(zip([b.name for b in prof.bands], res["values"])),
@@ -391,11 +447,14 @@ def cmd_fit(a):
             "freqs": FREQS.tolist(), "measured_db": measured.tolist(),
             "corrected_db": res["corrected"].tolist(), "target_db": tgt.tolist(),
         }
+        if after is not None:
+            out["after_db"] = after.tolist()
+            out["before_after"] = ba
         with open(a.json, "w") as fh:
             json.dump(out, fh)
         print(f"Skrev {a.json}")
     if a.plot:
-        _plot(a.plot, measured, res, tgt, prof.title)
+        _plot(a.plot, measured, res, tgt, prof.title, after)
 
 
 def cmd_balance(a):
@@ -410,7 +469,7 @@ def cmd_balance(a):
         print(f"Flytt balansen mot {other} og mål igjen til forskjellen er under 1 dB.")
 
 
-def _plot(path, measured, res, tgt, title):
+def _plot(path, measured, res, tgt, title, after=None):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -419,6 +478,8 @@ def _plot(path, measured, res, tgt, title):
     fig, ax = plt.subplots(figsize=(9, 4.5))
     ax.semilogx(FREQS, measured + off, label="Målt (flat EQ)", color="#999")
     ax.semilogx(FREQS, res["corrected"] + res["level_offset_db"], label="Med anbefalt EQ", color="#1f6feb")
+    if after is not None:
+        ax.semilogx(FREQS, after + np.mean((tgt - after)[sel]), label="Etter (målt med EQ)", color="#2da44e", lw=2)
     ax.semilogx(FREQS, tgt, label="Mål", color="#d29922", ls="--")
     ax.set_xlim(20, 20000)
     ax.set_xlabel("Hz")
@@ -454,6 +515,8 @@ def add_common_commands(sub, profiles: dict[str, EQProfile], profile_flag: str, 
     f.add_argument("--bass", type=float, help="bassløft i målkurven (dB); standard fra profilen")
     f.add_argument("--tilt", type=float, help="fall per oktav over 1 kHz (dB); standard fra profilen")
     f.add_argument("--fit-lo", type=float, help="laveste frekvens i tilpasningen (Hz)")
+    f.add_argument("--after", nargs="+",
+                   help="opptak med anbefalt EQ innstilt (samme plasser som --positions) for før/etter")
     f.add_argument("--smoothing", type=float, default=3.0, help="glatting, 1/N oktav")
     f.add_argument("--json")
     f.add_argument("--plot")

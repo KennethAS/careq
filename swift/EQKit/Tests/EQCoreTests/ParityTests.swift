@@ -20,6 +20,10 @@ final class ParityTests: XCTestCase {
             var profil: String; var bass: Double; var tilt: Double; var lo: Double; var maalt: [Double]
             var trinn: [Int]; var verdier: [Double]; var rms_for: Double; var rms_etter: Double; var nivaa: Double
         }
+        struct BeforeAfterFx: Decodable {
+            var bass: Double; var tilt: Double; var lo: Double; var foer: [Double]; var etter: [Double]
+            var rms_foer: Double; var rms_etter: Double; var oktaver_foer: [Double?]; var oktaver_etter: [Double?]
+        }
         var freqs: Freqs
         var sweep: SweepFx
         var biquad: [BiquadFx]
@@ -30,6 +34,7 @@ final class ParityTests: XCTestCase {
         var kalibrering: CalFx
         var respons: [ResponseFx]
         var tilpasning: [FitFx]
+        var for_etter: [BeforeAfterFx]
     }
 
     static let fx: Fixture = {
@@ -119,6 +124,22 @@ final class ParityTests: XCTestCase {
             XCTAssertEqual(res.rmsBefore, c.rms_for, accuracy: 1e-6, "tilfelle \(n)")
             XCTAssertEqual(res.rmsAfter, c.rms_etter, accuracy: 1e-6, "tilfelle \(n)")
             XCTAssertEqual(res.levelOffset, c.nivaa, accuracy: 1e-6, "tilfelle \(n)")
+        }
+    }
+
+    func testBeforeAfter() {
+        for (n, c) in Self.fx.for_etter.enumerated() {
+            let t = Target.db(bassBoost: c.bass, tiltPerOct: c.tilt)
+            XCTAssertEqual(Compare.rms(c.foer, target: t, lo: c.lo), c.rms_foer, accuracy: 1e-7, "før \(n)")
+            XCTAssertEqual(Compare.rms(c.etter, target: t, lo: c.lo), c.rms_etter, accuracy: 1e-7, "etter \(n)")
+            for (got, want) in [(Compare.octaves(c.foer, target: t, lo: c.lo), c.oktaver_foer),
+                                (Compare.octaves(c.etter, target: t, lo: c.lo), c.oktaver_etter)] {
+                XCTAssertEqual(got.count, want.count, "tilfelle \(n)")
+                for (g, w) in zip(got, want) {
+                    XCTAssertEqual(g == nil, w == nil, "tilfelle \(n): oktav utenfor området")
+                    if let g, let w { XCTAssertEqual(g, w, accuracy: 1e-7, "tilfelle \(n)") }
+                }
+            }
         }
     }
 }

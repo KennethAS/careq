@@ -91,34 +91,97 @@ struct ResultView: View {
         let count = store.session.verification.count
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Still inn og mål igjen").font(.headline).foregroundStyle(CQ.text)
+                Text("Før og etter").font(.headline).foregroundStyle(CQ.text)
                 Spacer()
                 Text("\(count) / 3").font(.footnote.monospacedDigit()).foregroundStyle(count >= 3 ? CQ.accent : CQ.muted)
             }
-            Text("Still glidebryterne som over, og mål 3 ganger der hodet ditt er.")
+            Text(profile.room
+                 ? "Still tonekontrollene som over, og mål 3 ganger der du sitter. Ikke endre volumet."
+                 : "Still glidebryterne som over, og mål 3 ganger der hodet ditt er. Ikke endre volumet.")
                 .font(.footnote).foregroundStyle(CQ.muted)
                 .fixedSize(horizontal: false, vertical: true)
+            if store.verificationIsStale {
+                staleWarning
+            }
             Button {
-                Task { await store.measure(.verification, label: "Verifisering \(count + 1)") }
+                Task { await store.measure(.verification, label: "Etter \(count + 1)") }
             } label: {
-                Label("Ny verifiseringsmåling", systemImage: "mic")
+                Label(store.verificationIsStale ? "Mål etter på nytt" : "Mål etter", systemImage: "mic")
             }
             .buttonStyle(CQSecondaryButtonStyle())
-            if let v = store.verified {
-                HStack {
-                    Text("Målt avvik").font(.footnote).foregroundStyle(CQ.muted)
-                    Spacer()
-                    Text(String(format: "%.1f → %.1f dB", store.rmsToTarget(m), store.rmsToTarget(v)))
-                        .font(.headline.monospacedDigit()).foregroundStyle(CQ.text)
-                }
-                ResponseChart(target: store.target, curves: [("Før", m, CQ.measured), ("Etter (målt)", v, CQ.accent)])
-                Button("Nullstill verifisering", role: .destructive) {
-                    store.session.verification = []
-                    store.save()
-                }
-                .font(.footnote)
+            if let v = store.verified, !store.verificationIsStale {
+                afterResult(m, v)
             }
         }
         .cqCard()
+    }
+
+    private var staleWarning: some View {
+        let names = profile.bands.map { CQ.shortBandName($0.name) }
+        let used = store.session.verificationValues ?? []
+        let text = zip(names, used).map { "\($0) \(CQ.db($1))" }.joined(separator: ", ")
+        return Label("Anbefalingen er endret etter at du målte. Målingene du har gjelder \(text). Still inn de nye verdiene og mål på nytt.",
+                     systemImage: "exclamationmark.triangle.fill")
+            .font(.footnote).foregroundStyle(CQ.warning)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder
+    private func afterResult(_ m: [Double], _ v: [Double]) -> some View {
+        let expected: Double? = store.result?.rmsAfter
+        HStack(alignment: .firstTextBaseline) {
+            Text("Avvik fra målkurven").font(.footnote).foregroundStyle(CQ.muted)
+            Spacer()
+            rmsText(store.rmsToTarget(m), store.rmsToTarget(v)).font(.headline.monospacedDigit())
+        }
+        if let e = expected {
+            Text(String(format: "Forventet med EQ: %.1f dB", e))
+                .font(.caption).foregroundStyle(CQ.muted)
+        }
+        if let res = store.result {
+            let offset: Double = res.levelOffset
+            let x: [Double] = res.corrected.map { $0 + offset }
+            ResponseChart(target: store.target, curves: [("Før", m, CQ.measured), ("Forventet", x, CQ.violet),
+                                                         ("Etter (målt)", v, CQ.accent)])
+        }
+        if let rows = store.beforeAfterOctaves, !rows.isEmpty {
+            octaveTable(rows)
+        }
+        Button("Nullstill etter-målingene", role: .destructive) {
+            store.session.verification = []
+            store.session.verificationValues = nil
+            store.save()
+        }
+        .font(.footnote)
+    }
+
+    /// Avvik per oktav før og etter (+ = for sterkt). Grønn når etter er nærmere målkurven.
+    private func octaveTable(_ rows: [(hz: Double, before: Double, after: Double)]) -> some View {
+        VStack(spacing: 6) {
+            HStack {
+                Text("Oktav").frame(maxWidth: .infinity, alignment: .leading)
+                Text("Før").frame(width: 60, alignment: .trailing)
+                Text("Etter").frame(width: 60, alignment: .trailing)
+            }
+            .font(.caption).foregroundStyle(CQ.muted)
+            ForEach(rows.indices, id: \.self) { i in
+                octaveRow(rows[i])
+            }
+            Text("Avvik fra målkurven i dB, + betyr for sterkt.")
+                .font(.caption2).foregroundStyle(CQ.muted)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func octaveRow(_ r: (hz: Double, before: Double, after: Double)) -> some View {
+        let name: String = r.hz >= 1000 ? "\(Int(r.hz / 1000)) kHz" : "\(Int(r.hz)) Hz"
+        let better: Bool = abs(r.after) <= abs(r.before)
+        return HStack {
+            Text(name).foregroundStyle(CQ.text).frame(maxWidth: .infinity, alignment: .leading)
+            Text(String(format: "%+.1f", r.before)).foregroundStyle(CQ.muted).frame(width: 60, alignment: .trailing)
+            Text(String(format: "%+.1f", r.after)).foregroundStyle(better ? CQ.accent : CQ.warning)
+                .frame(width: 60, alignment: .trailing)
+        }
+        .font(.footnote.monospacedDigit())
     }
 }
