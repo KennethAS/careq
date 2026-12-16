@@ -49,6 +49,8 @@ jobs:
           python test_sim.py
           python test_room.py
           python test_roomscan.py
+          python test_fit.py
+          python test_paritet.py
 
   ios:
     name: iOS-bygg (usignert .ipa)
