@@ -22,6 +22,7 @@ struct CarSession: Codable {
     var sideWall: Double?
     var listenerWall: Double?
     var scan: RoomScan?               // LiDAR-skanning (RoomPlan) med markører
+    var historyID: UUID?              // historikkoppføringen for denne måleøkten
 }
 
 /// Ett plasseringsoppsett (stue): navn + målinger med flat EQ.
@@ -49,8 +50,15 @@ final class Store: ObservableObject {
     @Published var calibration: [Double]? = nil
     @Published var calibrationName: String? = nil
     @Published var mode: AudioIO.Mode = .phoneBluetooth
+    /// Valgt mikrofon (uid). nil = automatisk: ekstern (USB) hvis tilkoblet, ellers innebygd.
+    @Published var micID: String? = UserDefaults.standard.string(forKey: "mikrofon") {
+        didSet { UserDefaults.standard.set(micID, forKey: "mikrofon") }
+    }
+    @Published private(set) var mics: [AudioIO.Mic] = []
     @Published var busy: String? = nil
     @Published var message: String? = nil
+    /// Tidligere økter, nyeste først.
+    @Published private(set) var history: [HistoryEntry] = HistoryStore.load()
 
     private let audio = AudioIO()
 
@@ -136,10 +144,17 @@ final class Store: ObservableObject {
         let channel: Sweep.Channel = { if case .left = kind { return .left }; if case .right = kind { return .right }; return .both }()
         let seconds = mode == .phoneBluetooth ? Sweep.totalSeconds + 1.5 : 25
         do {
-            let rec = try await audio.measure(mode: mode, channel: channel, recordSeconds: seconds)
+            let audio = self.audio
+            let mode = self.mode
+            let preferred = micID
+            let task = Task { try await audio.measure(mode: mode, channel: channel, recordSeconds: seconds, preferredMic: preferred) }
+            measureTask = task
+            defer { measureTask = nil }
+            let (rec, mic) = try await task.value
             saveRaw(rec, label: label)
             var db = Analysis.responseDB(rec)
-            if let c = calibration { db = zip(db, c).map { $0 - $1 } }
+            // Kalibreringsfilen hører til USB-mikrofonen (UMIK-1), ikke til telefonens egen.
+            if mic.isUSB, let c = calibration { db = zip(db, c).map { $0 - $1 } }
             switch kind {
             case .reference: session.reference = db
             case .band(let k):
@@ -160,10 +175,94 @@ final class Store: ObservableObject {
                     session.setups.append(Setup(name: name, positions: [db]))
                 }
             }
+            switch kind {
+            case .position, .verification: recordMeasurement()
+            case .band: if session.profile.allBandsMeasured { recordCalibration() }
+            default: break
+            }
             save()
+        } catch is CancellationError {
+            // Avbrutt av brukeren: opptaket forkastes, ingen melding.
         } catch {
             message = error.localizedDescription
         }
+    }
+
+    private var measureTask: Task<([Double], AudioIO.Mic), Error>?
+
+    /// Avbryter sweepen som pågår. Ingenting lagres fra den.
+    func cancelMeasurement() { measureTask?.cancel() }
+
+    /// Glemmer det appen har lært om EQ-en (referanse og alle bånd). Posisjonsmålingene beholdes.
+    func resetLearning() {
+        session.reference = nil
+        for k in session.profile.bands.indices { session.profile.bands[k].measuredShapePerStep = nil }
+        session.bandValueUsed = Array(repeating: nil, count: session.profile.bands.count)
+        save()
+    }
+
+    // MARK: mikrofon
+
+    func refreshMics() { mics = AudioIO.availableMics() }
+
+    /// Mikrofonen som brukes ved neste måling.
+    var activeMic: AudioIO.Mic? {
+        if let id = micID, let m = mics.first(where: { $0.id == id }) { return m }
+        return mics.first(where: { $0.isUSB }) ?? mics.first(where: { !$0.isBuiltIn }) ?? mics.first
+    }
+
+    // MARK: historikk
+
+    /// Oppdaterer historikkoppføringen for denne måleøkten (én oppføring per økt, nyeste tall).
+    func recordMeasurement() {
+        guard let res = result, let m = measured else { return }
+        let id = session.historyID ?? UUID()
+        if session.historyID == nil { session.historyID = id }
+        let p = session.profile
+        var summary = String(format: "Avvik %.1f → %.1f dB", res.rmsBefore, res.rmsAfter)
+        let v: Double? = verified.map { rmsToTarget($0) }
+        if let v { summary += String(format: " · målt etterpå %.1f dB", v) }
+        let firstDate: Date = history.first(where: { $0.id == id })?.date ?? Date()
+        let offset: Double = res.levelOffset
+        let expected: [Double] = res.corrected.map { $0 + offset }
+        let names: [String] = p.bands.map { $0.name }
+        let entry = HistoryEntry(
+            id: id, date: firstDate, kind: .measurement,
+            profileKey: p.key, profileTitle: p.title, summary: summary,
+            positions: session.positions.count, rmsBefore: res.rmsBefore, rmsAfter: res.rmsAfter, rmsVerified: v,
+            bandNames: names, values: res.values,
+            measured: m, expected: expected, target: target)
+        upsert(entry)
+    }
+
+    private func recordCalibration() {
+        let p = session.profile
+        let summary = "\(p.bands.count) av \(p.bands.count) bånd lært"
+        let names: [String] = p.bands.map { $0.name }
+        upsert(HistoryEntry(date: Date(), kind: .calibration, profileKey: p.key, profileTitle: p.title,
+                            summary: summary, bandNames: names))
+    }
+
+    private func recordScan(_ scan: RoomScan) {
+        let r = RoomGeometry.analyze(scan)
+        var summary = "LiDAR-skanning"
+        if let l = r.length.size, let w = r.width.size {
+            summary += String(format: " · ca. %.1f × %.1f m", l, w)
+        }
+        let p = session.profile
+        upsert(HistoryEntry(date: Date(), kind: .scan, profileKey: p.key, profileTitle: p.title, summary: summary))
+    }
+
+    private func upsert(_ e: HistoryEntry) {
+        history.removeAll { $0.id == e.id }
+        history.append(e)
+        history.sort { $0.date > $1.date }
+        HistoryStore.save(history)
+    }
+
+    func deleteHistory(_ ids: Set<UUID>) {
+        history.removeAll { ids.contains($0.id) }
+        HistoryStore.save(history)
     }
 
     /// Opptak (WAV), skanninger og økter som kan deles ut av appen.
@@ -212,6 +311,7 @@ final class Store: ObservableObject {
     /// Lagrer skanningen og lager en kopi i Dokumenter (kan analyseres med python/roomscan.py).
     func setScan(_ scan: RoomScan) {
         session.scan = scan
+        recordScan(scan)
         let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
         if let d = try? JSONEncoder().encode(scan) {
             try? d.write(to: Self.docs.appendingPathComponent("rom_\(stamp).json"))

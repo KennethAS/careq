@@ -71,6 +71,25 @@ oppgi med `--range` (samme område for alle bånd) eller per bånd i appen.
 
 ## Appen (iPhone/iPad)
 
+Mørkt «Cockpit»-tema med tre faner:
+
+- **Måling:** bilen sett ovenfra med målepunktene rundt hodet, stegene og en stor måleknapp. Herfra åpnes
+  **Anbefalt EQ** (kurve, glidebryterne slik de skal stå i bilen, bassløft/diskantfall og verifisering)
+  og balansemålingen. Glidebryterområder, kalibreringsfil, avspilling, eksport og eksperimentelt ligger
+  under innstillingsknappen øverst til høyre.
+- **Mikrofon:** velges øverst i Måling-fanen. «Automatisk» bruker UMIK-1 (USB) når den er tilkoblet og
+  ellers telefonens egen mikrofon; en annen kan velges manuelt. Kalibreringsfila brukes bare med
+  USB-mikrofonen. Telefonens egen mikrofon er ikke kalibrert og gir grovere svar.
+- **Nivåsjekk** (bølgeknappen ved mikrofonvelgeren): spiller sweepen i loop og viser nivået fra mikrofonen,
+  så volumet kan stilles før måling. Grønt felt (−30 til −6 dBFS) er målet; under −50 dBFS er for svakt og
+  nær 0 dBFS er overstyrt – de samme grensene som målingen sjekker.
+- **Avbryt:** en sweep som pågår kan avbrytes; ingenting lagres fra den.
+- **Lær bilens EQ:** referanse og ett bånd om gangen med mikrofonen i ro, med formen på hvert bånd.
+  «Nullstill og lær på nytt» sletter referansen og båndmålingene (posisjonene rundt hodet beholdes).
+- **Historikk:** tidligere måleøkter (avvik før/etter, anbefalte verdier og kurven), «lær EQ-en» og
+  romskanninger, med utviklingen i avvik over tid. Lagres lokalt i `historikk.json` i appens Dokumenter;
+  sveip for å slette en oppføring.
+
 Under oppsett kan min/maks settes per bånd, og trinnet felles. En lagret økt fra en eldre profil (f.eks.
 Tesla med 5 bånd) byttes automatisk til gjeldende profil; båndmålingene må da tas på nytt, mens referanse
 og posisjoner beholdes.
