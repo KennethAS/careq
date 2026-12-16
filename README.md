@@ -27,8 +27,9 @@ i hovedsak en egen profil pluss plasseringsverktøyene.
 | `python/careq.py` | **CarEQ** (CLI): bilprofiler + `sweep`, `fit`, `balance`. |
 | `python/roomeq.py` | **RoomEQ** (CLI): stueprofil + `compare`, `room`, `scan` i tillegg. |
 | `python/roomscan.py` | Analyse av romskanning (JSON fra appen). Brukes av `roomeq.py scan`. |
-| `python/test_*.py` | Simuleringstester: bil (`test_sim`), stue (`test_room`), romskanning (`test_roomscan`). |
-| `swift/EQKit/Tests` | Swift-tester for tilpasningen (område per bånd). Kjøres med `swift test` i CI. |
+| `python/test_*.py` | Simuleringstester: bil (`test_sim`), stue (`test_room`), romskanning (`test_roomscan`). Enhetstester for kjernen (`test_fit`) og sjekk av paritetsfasiten (`test_paritet`). |
+| `python/paritet.py` | Lager fasiten Swift sammenlignes mot (`swift/EQKit/Tests/EQCoreTests/Fixtures/paritet.json`). |
+| `swift/EQKit/Tests` | Swift-tester: kjernen (`CoreTests`), samme svar som Python (`ParityTests`) og område per bånd (`FitLimitsTests`). Kjøres med `swift test` i CI. |
 | `swift/EQKit` | Swift-pakke for appen: `EQCore` (kjerne + bilprofiler) og `RoomEQ` (stue). Kun Foundation. Kommandolinjeverktøyene er i Python. |
 | `ios/` | SwiftUI-app for iPhone/iPad. Bilene først; stua under «Eksperimentelt». |
 | `tools/` | Opptaksskript (Linux), sikkerhetssjekk, generering av Swift Playgrounds-versjon. |
@@ -120,6 +121,7 @@ gir ingen merkbar veggrefleks. Appen varsler om asymmetri (vegg på én side, å
 
 - `tools/sjekk_sensitivt.py` stopper hemmeligheter, e-post, maskinstier, IP-adresser, serienumre,
   telefonnumre, VIN, lydopptak, romskanninger og PNG-metadata – i filer og i commit-meldinger.
+  GitHubs anonyme noreply-adresser (`…@users.noreply.github.com`, f.eks. i merge-commits fra GitHub) er godkjent.
 - Kjøres automatisk før hver push (`.githooks/pre-push`, aktiveres med `git config core.hooksPath .githooks`)
   og i GitHub Actions.
 - Egne ord som aldri skal ut (navn, adresse …): legg dem i `.git/info/sensitive-ord`, én per linje.
@@ -129,4 +131,11 @@ gir ingen merkbar veggrefleks. Appen varsler om asymmetri (vegg på én side, å
 ## Bygging i skyen
 
 `.github/workflows/bygg.yml` kjører sikkerhetssjekken, alle Python-testene og bygger appen med Xcode på
-macOS (med varsel om tunge Swift-uttrykk). Swift-testene i `swift/EQKit` kjøres på macOS før app-bygget. Arbeidsreglene for endringer står i [CLAUDE.md](CLAUDE.md).
+macOS (med varsel om tunge Swift-uttrykk). Swift-testene i `swift/EQKit` kjøres på macOS før app-bygget.
+
+Python og Swift er samme algoritme. `python/paritet.py` regner ut svaret for syntetiske inndata (sweep,
+biquad, målkurve, glatting, kalibreringsfil, dekonvolusjon og ni tilpasninger for Tesla og e-Golf), og
+`ParityTests` i Swift sjekker at appen gir det samme. Endres algoritmen med vilje: kjør
+`python3 python/paritet.py --skriv`, og sørg for at begge språk blir grønne. `test_paritet.py` feiler hvis
+fasiten er utdatert. Begge språk runder av «half to even» (som `round()` i Python), slik at
+glatting på 1/48 oktav betyr ingen glatting i begge. Arbeidsreglene for endringer står i [CLAUDE.md](CLAUDE.md).
