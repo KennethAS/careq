@@ -175,4 +175,80 @@ final class CoreTests: XCTestCase {
             }
         }
     }
+
+    // MARK: før/etter
+
+    func testCompareIgnoresLevel() {
+        let t = Target.db(bassBoost: 6, tiltPerOct: 1)
+        XCTAssertLessThan(Compare.rms(t.map { $0 + 7.5 }, target: t), 1e-12)
+        let bump: [Double] = zip(EQConst.freqs, t).map { f, v in v + 3 * exp(-pow(log2(f / 1000), 2) / 0.1) }
+        XCTAssertEqual(Compare.rms(bump.map { $0 + 4 }, target: t), Compare.rms(bump, target: t), accuracy: 1e-12)
+    }
+
+    func testCompareOctaves() {
+        let t = Target.db(bassBoost: 6, tiltPerOct: 1)
+        let r2 = 2.0.squareRoot()
+        let m: [Double] = zip(EQConst.freqs, t).map { f, v in (f >= 1000 / r2 && f < 1000 * r2) ? v + 6 : v }
+        let o = Compare.octaves(m, target: t)
+        let i = Compare.octaveCenters.firstIndex(of: 1000)!
+        XCTAssertGreaterThan(o[i]!, 4)
+        for (k, v) in o.enumerated() where k != i { XCTAssertLessThan(v!, 0) }
+        XCTAssertNil(Compare.octaves(m, target: t, lo: 200)[0])
+    }
+
+    // MARK: målkurver
+
+    func testCustomTargetCurve() {
+        let pts = Curve.parse("* REW\nFreq dB\n20 8\n100 6\n1000 0, kommentar\n10000 -4\n15000 -6\n")
+        XCTAssertEqual(pts.count, 5)
+        let t = Target.db(points: pts)
+        let F = EQConst.freqs
+        func at(_ f: Double) -> Int { F.indices.min { abs(F[$0] - f) < abs(F[$1] - f) }! }
+        XCTAssertEqual(t[at(1000)], 0, accuracy: 0.05)
+        XCTAssertEqual(t[at(100)], 6, accuracy: 0.05)
+        XCTAssertEqual(t[0], 8, accuracy: 1e-9)
+        XCTAssertEqual(t[F.count - 1], -6, accuracy: 1e-9)
+        XCTAssertEqual(t[at(1000 * 10.0.squareRoot())], -2, accuracy: 0.05)
+    }
+
+    func testTargetPointsRoundTrip() {
+        let t = Target.db(bassBoost: 6, tiltPerOct: 1)
+        let pts = Target.points(from: t)
+        XCTAssertEqual(pts.map(\.hz), Target.editorFrequencies)
+        // Kurven bygd av punktene ligger nær originalen (innenfor 0,6 dB) i tilpasningsområdet
+        let back = Target.db(points: pts)
+        for i in EQConst.freqs.indices where EQConst.freqs[i] >= 40 && EQConst.freqs[i] <= 16000 {
+            XCTAssertEqual(back[i], t[i], accuracy: 0.6, "\(EQConst.freqs[i]) Hz")
+        }
+    }
+
+    func testTargetPresetFlat() {
+        let v = TargetPreset.flat.values(for: EQProfile.cars[0])
+        XCTAssertEqual(Target.db(bassBoost: v.bass, tiltPerOct: v.tilt).map(abs).max()!, 0, accuracy: 1e-12)
+        XCTAssertEqual(TargetPreset.standard.values(for: EQProfile.cars[0]).bass, EQProfile.cars[0].bassDefault)
+    }
+
+    // MARK: egen mikrofonkalibrering
+
+    func testMicCalibrationRecoversDifference() throws {
+        let F = EQConst.freqs
+        let room: [Double] = F.map { f in let lf = log2(f / 20); return 3 * sin(lf * 1.7) + 0.5 * lf }
+        let phone: [Double] = F.map { f in -8 * exp(-log2(f / 20)) + 2 * exp(-pow(log2(f / 6000), 2) / 0.3) }
+        let refs = [room.map { $0 + 1 }, room.map { $0 + 1.2 }]
+        let tests = [zip(room, phone).map { $0 + $1 - 20 }, zip(room, phone).map { $0 + $1 - 20.3 }]
+        let cal = try XCTUnwrap(MicCalibration.derive(reference: refs, test: tests))
+        var sum = 0.0, n = 0
+        for i in F.indices where F[i] >= 200 && F[i] <= 2000 { sum += phone[i]; n += 1 }
+        let mean = sum / Double(n)
+        for i in F.indices where F[i] >= 100 && F[i] <= 16000 {
+            XCTAssertEqual(cal[i], phone[i] - mean, accuracy: 0.35, "\(F[i]) Hz")
+        }
+        XCTAssertNil(MicCalibration.derive(reference: [], test: tests))
+    }
+
+    func testMicCalibrationFileRoundTrip() throws {
+        let cal: [Double] = EQConst.freqs.map { f in let lf = log2(f / 20); return min(max(-6 * exp(-lf) + 1.5 * sin(lf), -15), 15) }
+        let back = try Calibration.parse(Calibration.format(cal))
+        for i in cal.indices { XCTAssertEqual(back[i], cal[i], accuracy: 0.1) }
+    }
 }

@@ -167,6 +167,7 @@ struct HistoryDetailView: View {
         guard let p = entry.positions else { return nil }
         var s = "\(p) posisjoner rundt hodet."
         if let v = entry.rmsVerified { s += String(format: " Målt avvik etter innstilling: %.1f dB.", v) }
+        if let t = entry.targetName { s += " Målkurve: \(t)." }
         return s
     }
 
@@ -180,8 +181,14 @@ struct HistoryDetailView: View {
                 }
                 Text(entry.summary).foregroundStyle(CQ.text).cqCard()
                 if let m = entry.measured, let x = entry.expected, let t = entry.target {
-                    ResponseChart(target: t, curves: [("Målt", m, CQ.measured), ("Med EQ", x, CQ.accent)])
-                        .cqCard()
+                    if let v = entry.verified {
+                        ResponseChart(target: t, curves: [("Før", m, CQ.measured), ("Forventet", x, CQ.violet),
+                                                          ("Etter (målt)", v, CQ.accent)])
+                            .cqCard()
+                    } else {
+                        ResponseChart(target: t, curves: [("Målt", m, CQ.measured), ("Med EQ", x, CQ.accent)])
+                            .cqCard()
+                    }
                 }
                 if let names = entry.bandNames, let values = entry.values, names.count == values.count {
                     VStack(spacing: 0) {

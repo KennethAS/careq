@@ -61,6 +61,10 @@ def biquad_on(f, kind, f0, gain, q):
 
 
 MIC_DEV = lambda f: 2.0 * np.maximum(0, np.log2(f / 8000)) - 1.0 * np.maximum(0, np.log2(40 / f))
+# Telefonens egen mikrofon (oppdiktet): ruller kraftig av i bassen, topp rundt 7 kHz, fall over 12 kHz,
+# og 15 dB mindre følsom enn UMIK-1.
+PHONE_DEV = lambda f: (-6.0 * np.maximum(0, np.log2(150 / f)) + 4.0 * np.exp(-(np.log2(f / 7000) * 1.5) ** 2)
+                       - 5.0 * np.maximum(0, np.log2(f / 12000)) - 15.0)
 
 
 def simulate_recording(extra_db_fn, position_jitter=0.0, delay_s=0.25):
@@ -160,6 +164,13 @@ def main():
         return float(np.sqrt(np.mean((r - r.mean()) ** 2)))
 
     rb, ra = rms_to_target(measured), rms_to_target(after)
+    assert abs(rb - C.rms_to_target(measured, tgt)) < 1e-9 and abs(ra - C.rms_to_target(after, tgt)) < 1e-9
+    ba = C.before_after(measured, after, tgt)
+    print("[5b] Før/etter per oktav: " + ", ".join(
+        f"{fc:g}: {b:+.1f}→{a:+.1f}" for fc, b, a in zip(ba["octaves_hz"], ba["octave_before_db"], ba["octave_after_db"])))
+    # Etter er samlet mye nærmere målkurven per oktav
+    sb = sum(abs(v) for v in ba["octave_before_db"]); sa = sum(abs(v) for v in ba["octave_after_db"])
+    assert sa < 0.6 * sb, (sb, sa)
     rb1, ra1 = rms_to_target(measured, 1), rms_to_target(after, 1)
     print(f"[5] Verifisert i simulert bil: RMS 1/3 okt {rb:.2f} -> {ra:.2f} dB, "
           f"grov tonebalanse (1 okt) {rb1:.2f} -> {ra1:.2f} dB")
@@ -235,10 +246,61 @@ def main():
     assert list(settings) == [b.name for b in prof.bands]
     for (name, v), (a, b) in zip(settings.items(), prof.limits()):
         assert a <= v <= b, (name, v, a, b)
+    # Før/etter i CLI: opptak med de anbefalte innstillingene
+    res_cli = json.load(open(out))
+    steps_cli = [int(round(v / STEP)) for v in settings.values()]
+    after_p = [wav(f"t_etter{i}.wav", lambda f: true_eq_db(f, steps_cli)) for i in range(3)]
+    careq.main(["fit", "--car", "tesla-premium", "--positions", *paths, "--cal", calpath,
+                "--reference", ref_p, "--band", *band_p, "--after", *after_p, "--json", out,
+                "--plot", os.path.join(tmp, "for_etter.png")])
+    ba_cli = json.load(open(out))["before_after"]
+    print(f"[9b] CLI før/etter: {ba_cli['rms_before_db']:.2f} -> {ba_cli['rms_after_db']:.2f} dB "
+          f"(forventet {res_cli['rms_after_db']:.2f})")
+    assert ba_cli["rms_after_db"] < ba_cli["rms_before_db"]
+    assert abs(ba_cli["rms_after_db"] - res_cli["rms_after_db"]) < 1.0
+    # Målkurve: flat og egen fil
+    careq.main(["fit", "--car", "tesla-premium", "--positions", *paths, "--cal", calpath,
+                "--reference", ref_p, "--band", *band_p, "--target", "flat", "--json", out])
+    j = json.load(open(out))
+    assert max(abs(v) for v in j["target_db"]) < 1e-12 and j["target"].startswith("flat")
+    tfil = os.path.join(tmp, "maalkurve.txt")
+    with open(tfil, "w") as fh:
+        fh.write("20 4\n200 4\n1000 0\n20000 -3\n")
+    careq.main(["fit", "--car", "tesla-premium", "--positions", *paths, "--cal", calpath,
+                "--reference", ref_p, "--band", *band_p, "--target", tfil, "--json", out])
+    j = json.load(open(out))
+    assert abs(j["target_db"][0] - 4) < 1e-9 and "egen" in j["target"]
+    print(f"[9c] CLI egen målkurve: {j['settings']}")
     # --range overstyrer alle bånd
     careq.main(["fit", "--car", "tesla-premium", "--positions", *paths, "--cal", calpath,
                 "--reference", ref_p, "--band", *band_p, "--range", "-6", "6", "0.5", "--json", out])
     assert all(-6 <= v <= 6 for v in json.load(open(out))["settings"].values())
+
+    # 10) Egen kalibrering av telefonens mikrofon mot UMIK-1 (CLI mikkal), og måling bare med telefonen
+    to_phone = lambda f: PHONE_DEV(f) - MIC_DEV(f)      # opptaket går gjennom telefonens mikrofon i stedet
+    umik_p = [wav(f"k_umik{i}.wav", flat) for i in range(2)]
+    phone_p = [wav(f"k_tlf{i}.wav", to_phone) for i in range(2)]
+    phone_cal = os.path.join(tmp, "telefon_kal.txt")
+    careq.main(["mikkal", "--ref", *umik_p, "--cal", calpath, "--test", *phone_p, "--out", phone_cal])
+    pcal = C.load_calibration(phone_cal)
+    ksel = (C.FREQS >= 60) & (C.FREQS <= 16000)
+    want = C.smooth_db(PHONE_DEV(C.FREQS), 6)
+    want = want - np.mean(want[(C.FREQS >= 200) & (C.FREQS <= 2000)])
+    kerr = np.max(np.abs(pcal - want)[ksel])
+    print(f"[10] Telefonkalibrering mot fasit (60 Hz–16 kHz): maks avvik {kerr:.2f} dB")
+    assert kerr < 1.0, kerr
+    # Samme posisjoner målt med telefonen: med kalibrering blir anbefalingen nær UMIK-1, uten blir den feil
+    tel_pos = [C.response_db(simulate_recording(to_phone, position_jitter=2.5, delay_s=rng.uniform(0.1, 0.6)))
+               for _ in range(6)]
+    m_cal = C.smooth_db(C.power_average([d - pcal for d in tel_pos]), 3)
+    m_raw = C.smooth_db(C.power_average(tel_pos), 3)
+    r_cal = C.fit_eq(m_cal, tgt, shapes, prof.vmin, prof.vmax, prof.step, limits=prof.limits())
+    r_raw = C.fit_eq(m_raw, tgt, shapes, prof.vmin, prof.vmax, prof.step, limits=prof.limits())
+    d_cal = np.max(np.abs(np.array(r_cal["values"]) - res["values"]))
+    d_raw = np.max(np.abs(np.array(r_raw["values"]) - res["values"]))
+    print(f"[10b] Telefon med kalibrering: {r_cal['values']} (maks {d_cal:g} dB fra UMIK-1), "
+          f"uten: {r_raw['values']} (maks {d_raw:g} dB)")
+    assert d_cal <= 1.5 and d_raw > d_cal + 1.5, (d_cal, d_raw)
 
     # Lagre figur av simulert Tesla-resultat for dokumentasjonen
     import matplotlib

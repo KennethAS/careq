@@ -55,7 +55,14 @@ struct ContentView: View {
         }
     }
 
-    @ViewBuilder private var busyOverlay: some View {
+    private var busyOverlay: some View { CQBusyOverlay(store: store) }
+}
+
+/// Vises mens en sweep pågår, med «Avbryt». Brukes også i ark som måler selv (telefonkalibrering).
+struct CQBusyOverlay: View {
+    @ObservedObject var store: Store
+
+    var body: some View {
         if let b = store.busy {
             ZStack {
                 Color.black.opacity(0.45).ignoresSafeArea()

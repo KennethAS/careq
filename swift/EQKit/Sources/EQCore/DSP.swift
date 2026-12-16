@@ -215,28 +215,52 @@ public enum Analysis {
 
 // MARK: - Mikrofonkalibrering
 
-public enum Calibration {
-    /// Leser miniDSP-kalibreringsfil (frekvens dB [fase]); returnerer korreksjon på gitteret.
-    public static func parse(_ text: String) throws -> [Double] {
-        var pts: [(Double, Double)] = []
+/// Kurver som tekst: linjer «frekvens dB [mer]» (miniDSP-kalibrering, REW-målkurve).
+/// Samme algoritme som eqcore.py: parse_curve og curve_on_grid.
+public enum Curve {
+    public struct Point: Codable, Hashable {
+        public var hz: Double
+        public var db: Double
+        public init(hz: Double, db: Double) { self.hz = hz; self.db = db }
+    }
+
+    /// Leser linjene. Overskrifter, tekst og frekvens 0 hoppes over.
+    public static func parse(_ text: String) -> [Point] {
+        var pts: [Point] = []
         for line in text.split(whereSeparator: \.isNewline) {
             let parts = line.replacingOccurrences(of: ",", with: " ")
                 .split(whereSeparator: { $0 == " " || $0 == "\t" })
             guard parts.count >= 2, let f = Double(parts[0]), let d = Double(parts[1]), f > 0 else { continue }
-            pts.append((f, d))
+            pts.append(Point(hz: f, db: d))
         }
-        guard pts.count >= 2 else { throw NSError(domain: "CarEQ", code: 1,
-            userInfo: [NSLocalizedDescriptionKey: "Fant ingen gyldige linjer i kalibreringsfilen."]) }
-        pts.sort { $0.0 < $1.0 }
+        return pts
+    }
+
+    /// Lineær interpolasjon i log-frekvens til gitteret; flatt utenfor endepunktene. Krever minst to punkter.
+    public static func onGrid(_ points: [Point]) -> [Double] {
+        let pts = points.sorted { $0.hz < $1.hz }
+        guard pts.count >= 2 else { return [Double](repeating: pts.first?.db ?? 0, count: EQConst.freqs.count) }
         return EQConst.freqs.map { f in
             let lf = log(f)
-            if lf <= log(pts[0].0) { return pts[0].1 }
-            if lf >= log(pts[pts.count - 1].0) { return pts[pts.count - 1].1 }
+            if lf <= log(pts[0].hz) { return pts[0].db }
+            if lf >= log(pts[pts.count - 1].hz) { return pts[pts.count - 1].db }
             var j = 1
-            while log(pts[j].0) < lf { j += 1 }
-            let a = log(pts[j - 1].0), b = log(pts[j].0)
+            while log(pts[j].hz) < lf { j += 1 }
+            let a = log(pts[j - 1].hz), b = log(pts[j].hz)
             let t = (lf - a) / (b - a)
-            return pts[j - 1].1 + t * (pts[j].1 - pts[j - 1].1)
+            return pts[j - 1].db + t * (pts[j].db - pts[j - 1].db)
         }
+    }
+}
+
+// MARK: - Mikrofonkalibrering
+
+public enum Calibration {
+    /// Leser miniDSP-kalibreringsfil (frekvens dB [fase]); returnerer korreksjon på gitteret.
+    public static func parse(_ text: String) throws -> [Double] {
+        let pts = Curve.parse(text)
+        guard pts.count >= 2 else { throw NSError(domain: "CarEQ", code: 1,
+            userInfo: [NSLocalizedDescriptionKey: "Fant ingen gyldige linjer i kalibreringsfilen."]) }
+        return Curve.onGrid(pts)
     }
 }

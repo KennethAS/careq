@@ -12,6 +12,7 @@ from __future__ import annotations
 import copy
 import json
 import math
+import os
 import sys
 from dataclasses import dataclass, field
 
@@ -146,25 +147,73 @@ def power_average(dbs: list[np.ndarray]) -> np.ndarray:
     return 10 * np.log10(np.mean([10 ** (d / 10) for d in dbs], axis=0))
 
 
+def parse_curve(text: str) -> list[tuple[float, float]]:
+    """Leser linjer «frekvens dB [mer]» (tab, mellomrom eller komma). Overskrifter, tekst og
+    frekvens 0 hoppes over. Samme format som miniDSP-kalibreringsfiler og REW-målkurver."""
+    pts = []
+    for line in text.splitlines():
+        parts = line.replace(",", " ").split()
+        if len(parts) < 2:
+            continue
+        try:
+            a, b = float(parts[0]), float(parts[1])
+        except ValueError:
+            continue
+        if a > 0:
+            pts.append((a, b))
+    return pts
+
+
+def curve_on_grid(points: list[tuple[float, float]]) -> np.ndarray:
+    """Interpolerer punktene lineært i log-frekvens til FREQS; flatt utenfor endepunktene."""
+    if len(points) < 2:
+        raise ValueError("Trenger minst to punkter (frekvens dB).")
+    fr = np.array([p[0] for p in points], dtype=float)
+    db = np.array([p[1] for p in points], dtype=float)
+    order = np.argsort(fr, kind="stable")
+    return np.interp(np.log(FREQS), np.log(fr[order]), db[order])
+
+
 def load_calibration(path: str) -> np.ndarray:
     """miniDSP-kalibreringsfil (frekvens dB [fase]). Returnerer korreksjon på FREQS."""
-    fr, db = [], []
     with open(path, encoding="utf-8", errors="ignore") as fh:
-        for line in fh:
-            parts = line.replace(",", " ").split()
-            if len(parts) < 2:
-                continue
-            try:
-                a, b = float(parts[0]), float(parts[1])
-            except ValueError:
-                continue
-            fr.append(a)
-            db.append(b)
-    if len(fr) < 2:
+        pts = parse_curve(fh.read())
+    if len(pts) < 2:
         raise ValueError("Fant ingen gyldige linjer i kalibreringsfilen.")
-    fr, db = np.array(fr), np.array(db)
-    order = np.argsort(fr)
-    return np.interp(np.log(FREQS), np.log(fr[order]), db[order])
+    return curve_on_grid(pts)
+
+
+# ---------------------------------------------------------------- egen mikrofonkalibrering
+
+MIC_CAL_NORM = (200.0, 2000.0)   # nivået settes til 0 dB i snitt her
+MIC_CAL_LIMIT = 15.0             # korreksjonen begrenses til ±15 dB (lite signal helt nederst/øverst)
+
+
+def derive_mic_calibration(reference: list[np.ndarray], test: list[np.ndarray], smoothing: float = 6.0,
+                           limit: float = MIC_CAL_LIMIT) -> np.ndarray:
+    """Kalibrering for en mikrofon (f.eks. telefonens egen) ut fra målinger på samme plass og med samme
+    volum som en kalibrert mikrofon (UMIK-1).
+    reference: responser (dB) fra den kalibrerte mikrofonen, med kalibreringsfila allerede trukket fra.
+    test: responser (dB, ukorrigert) fra mikrofonen som skal kalibreres.
+    Returnerer korreksjonen på FREQS i samme fortegn som en miniDSP-fil (trekkes fra målingen):
+    glattet test − referanse, med snittet i MIC_CAL_NORM satt til 0 dB og begrenset til ±limit."""
+    if not reference or not test:
+        raise ValueError("Trenger minst én måling med hver mikrofon.")
+    d = smooth_db(power_average(test), smoothing) - smooth_db(power_average(reference), smoothing)
+    sel = (FREQS >= MIC_CAL_NORM[0]) & (FREQS <= MIC_CAL_NORM[1])
+    d = d - float(np.mean(d[sel]))
+    return np.clip(d, -limit, limit)
+
+
+def format_calibration(cal: np.ndarray, title: str = "CarEQ mikrofonkalibrering", every: int = 4) -> str:
+    """Skriver kalibreringen som tekst «frekvens dB» (samme format som en miniDSP-fil), hvert `every` punkt
+    av FREQS (12 per oktav) pluss siste punkt. Kan leses med load_calibration / Calibration.parse."""
+    idx = list(range(0, FREQS.size, every))
+    if idx[-1] != FREQS.size - 1:
+        idx.append(FREQS.size - 1)
+    lines = [f'"{title}"', "Frekvens\tdB"]
+    lines += [f"{FREQS[i]:.2f}\t{(cal[i] + 0.0):.2f}" for i in idx]
+    return "\n".join(lines) + "\n"
 
 
 # ---------------------------------------------------------------- bilprofiler
@@ -254,6 +303,38 @@ def target_db(bass_boost: float = 6.0, tilt_per_oct: float = 1.0) -> np.ndarray:
     return shelf + tilt
 
 
+# Ferdige målkurver: (bassløft, diskantfall). «standard» bruker profilens verdier.
+TARGET_PRESETS: dict[str, tuple[float, float] | None] = {
+    "standard": None,
+    "flat": (0.0, 0.0),
+    "litt-bass": (3.0, 0.5),
+}
+
+
+def load_target(path: str) -> np.ndarray:
+    """Egen målkurve fra fil: linjer «frekvens dB» (som en REW-målkurve). Nivået spiller ingen rolle."""
+    with open(path, encoding="utf-8", errors="ignore") as fh:
+        pts = parse_curve(fh.read())
+    if len(pts) < 2:
+        raise ValueError(f"Fant ikke minst to linjer «frekvens dB» i {path}.")
+    return curve_on_grid(pts)
+
+
+def resolve_target(prof: "EQProfile", name: str | None = None, bass: float | None = None,
+                   tilt: float | None = None) -> tuple[np.ndarray, str]:
+    """Målkurven for fit: en ferdig kurve (TARGET_PRESETS) eller en fil, ev. med eget bassløft/diskantfall.
+    Returnerer (kurve, beskrivelse)."""
+    name = name or "standard"
+    if name not in TARGET_PRESETS:
+        if bass is not None or tilt is not None:
+            raise ValueError("--bass/--tilt kan ikke brukes sammen med en egen målkurve fra fil.")
+        return load_target(name), f"egen ({os.path.basename(name)})"
+    preset = TARGET_PRESETS[name] or (prof.bass_default, prof.tilt_default)
+    b = preset[0] if bass is None else bass
+    t = preset[1] if tilt is None else tilt
+    return target_db(b, t), f"{name} (bassløft {b:+g} dB, diskantfall {t:g} dB/okt)"
+
+
 # ---------------------------------------------------------------- tilpasning
 
 def fit_eq(measured: np.ndarray, target: np.ndarray, shapes: list[np.ndarray],
@@ -324,6 +405,48 @@ def fit_eq(measured: np.ndarray, target: np.ndarray, shapes: list[np.ndarray],
     }
 
 
+# ---------------------------------------------------------------- før/etter
+
+OCTAVE_CENTERS = (63.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0)
+
+
+def deviation_db(curve: np.ndarray, target: np.ndarray, lo: float = FIT_LO, hi: float = FIT_HI) -> np.ndarray:
+    """Avvik fra målkurven på hele FREQS, med nivået (snittet i lo–hi) trukket fra."""
+    sel = (FREQS >= lo) & (FREQS <= hi)
+    d = curve - target
+    return d - float(np.mean(d[sel]))
+
+
+def rms_to_target(curve: np.ndarray, target: np.ndarray, lo: float = FIT_LO, hi: float = FIT_HI) -> float:
+    """RMS-avvik fra målkurven i lo–hi etter at nivået er fjernet (samme mål som fit_eq bruker)."""
+    sel = (FREQS >= lo) & (FREQS <= hi)
+    return float(math.sqrt(np.mean(deviation_db(curve, target, lo, hi)[sel] ** 2)))
+
+
+def octave_deviation(curve: np.ndarray, target: np.ndarray, lo: float = FIT_LO,
+                     hi: float = FIT_HI) -> list[float | None]:
+    """Gjennomsnittlig avvik (dB, nivå fjernet) per oktav rundt OCTAVE_CENTERS.
+    Positivt = for sterkt. None når oktaven ligger utenfor lo–hi."""
+    d = deviation_db(curve, target, lo, hi)
+    out = []
+    for fc in OCTAVE_CENTERS:
+        sel = (FREQS >= max(lo, fc / math.sqrt(2))) & (FREQS < min(hi, fc * math.sqrt(2)))
+        out.append(float(np.mean(d[sel])) if np.any(sel) else None)
+    return out
+
+
+def before_after(before: np.ndarray, after: np.ndarray, target: np.ndarray,
+                 lo: float = FIT_LO, hi: float = FIT_HI) -> dict:
+    """Sammenligner måling uten EQ (før) og med anbefalt EQ innstilt (etter) mot målkurven."""
+    return {
+        "rms_before_db": rms_to_target(before, target, lo, hi),
+        "rms_after_db": rms_to_target(after, target, lo, hi),
+        "octaves_hz": list(OCTAVE_CENTERS),
+        "octave_before_db": octave_deviation(before, target, lo, hi),
+        "octave_after_db": octave_deviation(after, target, lo, hi),
+    }
+
+
 def balance_db(left: np.ndarray, right: np.ndarray) -> float:
     """Positivt = venstre høyttalere er sterkere ved mikrofonen."""
     sel = (FREQS >= 250) & (FREQS <= 4000)
@@ -372,10 +495,12 @@ def cmd_fit(a):
         print("MERK: båndformene er gjetninger. Mål dem med --reference og --band for best resultat.")
 
     shapes = [band_shape(prof, b) for b in prof.bands]
-    bass = prof.bass_default if a.bass is None else a.bass
-    tilt = prof.tilt_default if a.tilt is None else a.tilt
     lo = prof.fit_lo if a.fit_lo is None else a.fit_lo
-    tgt = target_db(bass, tilt)
+    try:
+        tgt, tgt_name = resolve_target(prof, a.target, a.bass, a.tilt)
+    except (ValueError, OSError) as e:
+        sys.exit(str(e))
+    print(f"Målkurve: {tgt_name}")
     res = fit_eq(measured, tgt, shapes, prof.vmin, prof.vmax, prof.step, lo=lo, limits=prof.limits())
 
     print(f"\n{prof.title} – anbefalte innstillinger:")
@@ -384,18 +509,51 @@ def cmd_fit(a):
     print(f"\nAvvik fra målkurven (RMS, {lo:.0f}–{FIT_HI/1000:.0f} kHz): "
           f"{res['rms_before_db']:.1f} dB -> {res['rms_after_db']:.1f} dB")
 
+    after = None
+    if a.after:
+        after = smooth_db(power_average([_measure(p, cal) for p in a.after]), a.smoothing)
+        ba = before_after(measured, after, tgt, lo)
+        print(f"\nFør/etter (målt, {len(a.after)} opptak med EQ innstilt): "
+              f"{ba['rms_before_db']:.1f} dB -> {ba['rms_after_db']:.1f} dB "
+              f"(forventet {res['rms_after_db']:.1f} dB)")
+        print("  Oktav      Før    Etter   (avvik fra målkurven, + = for sterkt)")
+        for fc, b, e in zip(ba["octaves_hz"], ba["octave_before_db"], ba["octave_after_db"]):
+            if b is None:
+                continue
+            name = f"{fc / 1000:g} kHz" if fc >= 1000 else f"{fc:g} Hz"
+            print(f"  {name:<8} {b:+5.1f}  {e:+5.1f}")
+
     if a.json:
         out = {
             "profile": prof.key, "settings": dict(zip([b.name for b in prof.bands], res["values"])),
             "rms_before_db": res["rms_before_db"], "rms_after_db": res["rms_after_db"],
             "freqs": FREQS.tolist(), "measured_db": measured.tolist(),
-            "corrected_db": res["corrected"].tolist(), "target_db": tgt.tolist(),
+            "corrected_db": res["corrected"].tolist(), "target_db": tgt.tolist(), "target": tgt_name,
         }
+        if after is not None:
+            out["after_db"] = after.tolist()
+            out["before_after"] = ba
         with open(a.json, "w") as fh:
             json.dump(out, fh)
         print(f"Skrev {a.json}")
     if a.plot:
-        _plot(a.plot, measured, res, tgt, prof.title)
+        _plot(a.plot, measured, res, tgt, prof.title, after)
+
+
+def cmd_mikkal(a):
+    cal = load_calibration(a.cal)
+    ref = [_measure(p, cal) for p in a.ref]
+    test = [_measure(p, None) for p in a.test]
+    corr = derive_mic_calibration(ref, test)
+    with open(a.out, "w", encoding="utf-8") as fh:
+        fh.write(format_calibration(corr))
+    print(f"Kalibrering for mikrofonen i --test ({len(a.test)} opptak mot {len(a.ref)} med kalibrert mikrofon):")
+    for f in (40, 63, 100, 1000, 5000, 10000, 16000):
+        i = int(np.argmin(np.abs(FREQS - f)))
+        name = f"{f / 1000:g} kHz" if f >= 1000 else f"{f} Hz"
+        print(f"  {name:<8} {corr[i]:+5.1f} dB")
+    print(f"Skrev {a.out}. Bruk den med --cal {a.out} for opptak tatt med denne mikrofonen.")
+    print("Ikke legg kalibreringsfila i repoet.")
 
 
 def cmd_balance(a):
@@ -410,7 +568,7 @@ def cmd_balance(a):
         print(f"Flytt balansen mot {other} og mål igjen til forskjellen er under 1 dB.")
 
 
-def _plot(path, measured, res, tgt, title):
+def _plot(path, measured, res, tgt, title, after=None):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -419,6 +577,8 @@ def _plot(path, measured, res, tgt, title):
     fig, ax = plt.subplots(figsize=(9, 4.5))
     ax.semilogx(FREQS, measured + off, label="Målt (flat EQ)", color="#999")
     ax.semilogx(FREQS, res["corrected"] + res["level_offset_db"], label="Med anbefalt EQ", color="#1f6feb")
+    if after is not None:
+        ax.semilogx(FREQS, after + np.mean((tgt - after)[sel]), label="Etter (målt med EQ)", color="#2da44e", lw=2)
     ax.semilogx(FREQS, tgt, label="Mål", color="#d29922", ls="--")
     ax.set_xlim(20, 20000)
     ax.set_xlabel("Hz")
@@ -451,13 +611,27 @@ def add_common_commands(sub, profiles: dict[str, EQProfile], profile_flag: str, 
     f.add_argument("--range", nargs=3, type=float, metavar=("MIN", "MAX", "TRINN"),
                    help=f"glidebryterområde {what} for alle bånd, f.eks. -6 6 0.5 "
                         "(overstyrer egne områder per bånd i profilen)")
+    f.add_argument("--target", metavar="NAVN|FIL",
+                   help="målkurve: " + ", ".join(TARGET_PRESETS) + " (standard = profilens), "
+                        "eller en fil med linjer «frekvens dB»")
     f.add_argument("--bass", type=float, help="bassløft i målkurven (dB); standard fra profilen")
     f.add_argument("--tilt", type=float, help="fall per oktav over 1 kHz (dB); standard fra profilen")
     f.add_argument("--fit-lo", type=float, help="laveste frekvens i tilpasningen (Hz)")
+    f.add_argument("--after", nargs="+",
+                   help="opptak med anbefalt EQ innstilt (samme plasser som --positions) for før/etter")
     f.add_argument("--smoothing", type=float, default=3.0, help="glatting, 1/N oktav")
     f.add_argument("--json")
     f.add_argument("--plot")
     f.set_defaults(func=cmd_fit, profiles=profiles)
+
+    k = sub.add_parser("mikkal", help="lag kalibreringsfil for en ukalibrert mikrofon (f.eks. telefonens) "
+                                      "mot en kalibrert (UMIK-1)")
+    k.add_argument("--ref", nargs="+", required=True, help="opptak med den kalibrerte mikrofonen (UMIK-1)")
+    k.add_argument("--cal", required=True, help="kalibreringsfila til den kalibrerte mikrofonen")
+    k.add_argument("--test", nargs="+", required=True,
+                   help="opptak med mikrofonen som skal kalibreres, samme plass og volum")
+    k.add_argument("--out", required=True, help="kalibreringsfil som skrives (tekst, frekvens dB)")
+    k.set_defaults(func=cmd_mikkal)
 
     b = sub.add_parser("balance", help="sammenlign venstre og høyre side")
     b.add_argument("--left", required=True)

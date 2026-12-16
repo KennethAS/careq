@@ -6,6 +6,7 @@ Kommandoer:
   careq.py sweep  OUT.wav [--channel both|left|right]   Lag målesignal
   careq.py fit    --car tesla-premium|egolf ...           Beregn EQ-innstillinger
   careq.py balance --left L.wav --right R.wav             Sjekk venstre/høyre-balanse
+  careq.py mikkal --ref U.wav --cal K.txt --test T.wav --out F.txt  Kalibrer telefonens mikrofon mot UMIK-1
 Kjør med -h for detaljer. Stua (Powernode 2) ligger i roomeq.py.
 Felles målekjerne: eqcore.py.
 """

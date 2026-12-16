@@ -8,11 +8,14 @@ struct CarSession: Codable {
     var reference: [Double]?          // flat EQ, fast mikrofonplass
     var bandValueUsed: [Double?] = [] // glidebryterverdi brukt ved båndmåling
     var positions: [[Double]] = []    // flat EQ, flere plasser rundt hodet
-    var verification: [[Double]] = [] // med anbefalt EQ
+    var verification: [[Double]] = [] // med anbefalt EQ («etter»)
+    var verificationValues: [Double]? // glidebryterverdiene som var anbefalt da «etter» ble målt
     var left: [Double]?
     var right: [Double]?
     var bassBoost: Double = 6
     var tilt: Double = 1
+    var customTarget: [Curve.Point]?  // egen målkurve (punkter), beholdes selv om en ferdig kurve velges
+    var useCustomTarget: Bool?        // true = bruk customTarget i stedet for bassløft/diskantfall
     // Stue
     var setups: [Setup] = []
     var roomLength: Double?
@@ -30,6 +33,10 @@ struct Setup: Codable, Identifiable, Hashable {
     var id = UUID()
     var name: String
     var positions: [[Double]] = []
+}
+
+extension Store.Kind {
+    var isMicTest: Bool { if case .micTest = self { return true }; return false }
 }
 
 @MainActor
@@ -57,6 +64,12 @@ final class Store: ObservableObject {
     @Published private(set) var mics: [AudioIO.Mic] = []
     @Published var busy: String? = nil
     @Published var message: String? = nil
+    /// Egen kalibrering av telefonens mikrofon, laget mot UMIK-1 (trekkes fra målinger med telefonens mikrofon).
+    @Published private(set) var phoneCalibration: [Double]? = nil
+    @Published private(set) var phoneCalibrationDate: Date? = UserDefaults.standard.object(forKey: "tlfKalDato") as? Date
+    /// Målinger til en ny telefonkalibrering (bare i minnet til den lagres).
+    @Published var micCalReference: [[Double]] = []
+    @Published var micCalTest: [[Double]] = []
     /// Tidligere økter, nyeste først.
     @Published private(set) var history: [HistoryEntry] = HistoryStore.load()
 
@@ -75,7 +88,12 @@ final class Store: ObservableObject {
             calibration = try? Calibration.parse(text)
             calibrationName = UserDefaults.standard.string(forKey: "calName")
         }
+        if let data = try? Data(contentsOf: Self.phoneCalURL), let text = String(data: data, encoding: .utf8) {
+            phoneCalibration = try? Calibration.parse(text)
+        }
     }
+
+    static var phoneCalURL: URL { docs.appendingPathComponent("telefonmikrofon-kalibrering.txt") }
 
     static var docs: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0] }
     private var sessionURL: URL { Self.docs.appendingPathComponent("\(carKey).json") }
@@ -136,17 +154,32 @@ final class Store: ObservableObject {
 
     // MARK: måling
 
-    enum Kind { case reference, band(Int), position, verification, left, right, setup(String) }
+    enum Kind { case reference, band(Int), position, verification, left, right, setup(String), micReference, micTest }
 
     func measure(_ kind: Kind, label: String) async {
         busy = label
         defer { busy = nil }
         let channel: Sweep.Channel = { if case .left = kind { return .left }; if case .right = kind { return .right }; return .both }()
         let seconds = mode == .phoneBluetooth ? Sweep.totalSeconds + 1.5 : 25
+        // Telefonkalibrering: referansen tas alltid med USB-mikrofonen, testen med telefonens egen.
+        var preferred = micID
+        switch kind {
+        case .micReference:
+            guard calibration != nil else { message = "Importer kalibreringsfila til UMIK-1 først (Innstillinger)."; return }
+            guard let usb = AudioIO.availableMics().first(where: { $0.isUSB }) else {
+                message = "Koble til UMIK-1 først."; return
+            }
+            preferred = usb.id
+        case .micTest:
+            guard let builtIn = AudioIO.availableMics().first(where: { $0.isBuiltIn }) else {
+                message = "Fant ikke telefonens egen mikrofon."; return
+            }
+            preferred = builtIn.id
+        default: break
+        }
         do {
             let audio = self.audio
             let mode = self.mode
-            let preferred = micID
             let task = Task { try await audio.measure(mode: mode, channel: channel, recordSeconds: seconds, preferredMic: preferred) }
             measureTask = task
             defer { measureTask = nil }
@@ -154,7 +187,12 @@ final class Store: ObservableObject {
             saveRaw(rec, label: label)
             var db = Analysis.responseDB(rec)
             // Kalibreringsfilen hører til USB-mikrofonen (UMIK-1), ikke til telefonens egen.
-            if mic.isUSB, let c = calibration { db = zip(db, c).map { $0 - $1 } }
+            // Telefonens egen kalibrering brukes på telefonens mikrofon, men ikke når den skal kalibreres.
+            if mic.isUSB, let c = calibration {
+                db = zip(db, c).map { $0 - $1 }
+            } else if mic.isBuiltIn, let pc = phoneCalibration, !kind.isMicTest {
+                db = zip(db, pc).map { $0 - $1 }
+            }
             switch kind {
             case .reference: session.reference = db
             case .band(let k):
@@ -165,9 +203,22 @@ final class Store: ObservableObject {
                 session.profile.bands[k].measuredShapePerStep = diff.map { $0 / steps }
                 session.bandValueUsed[k] = v
             case .position: session.positions.append(db)
-            case .verification: session.verification.append(db)
+            case .verification:
+                // Ny anbefaling siden forrige «etter»-måling: de gamle målingene hører til andre innstillinger.
+                let now = result?.values
+                if session.verificationValues != now {
+                    session.verification = []
+                    session.verificationValues = now
+                }
+                session.verification.append(db)
             case .left: session.left = db
             case .right: session.right = db
+            case .micReference:
+                guard mic.isUSB else { message = "Målingen ble ikke tatt med UMIK-1. Prøv igjen."; return }
+                micCalReference.append(db)
+            case .micTest:
+                guard mic.isBuiltIn else { message = "Målingen ble ikke tatt med telefonens mikrofon. Prøv igjen."; return }
+                micCalTest.append(db)
             case .setup(let name):
                 if let i = session.setups.firstIndex(where: { $0.name == name }) {
                     session.setups[i].positions.append(db)
@@ -203,6 +254,32 @@ final class Store: ObservableObject {
 
     // MARK: mikrofon
 
+    /// Kalibreringen som de nye målingene gir (vises før den lagres).
+    var micCalPreview: [Double]? { MicCalibration.derive(reference: micCalReference, test: micCalTest) }
+
+    func savePhoneCalibration() {
+        guard let c = micCalPreview else { return }
+        do {
+            try Calibration.format(c, title: "CarEQ telefonmikrofon").write(to: Self.phoneCalURL, atomically: true, encoding: .utf8)
+            phoneCalibration = c
+            phoneCalibrationDate = Date()
+            UserDefaults.standard.set(phoneCalibrationDate, forKey: "tlfKalDato")
+            resetMicCal()
+        } catch { message = error.localizedDescription }
+    }
+
+    func deletePhoneCalibration() {
+        try? FileManager.default.removeItem(at: Self.phoneCalURL)
+        phoneCalibration = nil
+        phoneCalibrationDate = nil
+        UserDefaults.standard.removeObject(forKey: "tlfKalDato")
+    }
+
+    func resetMicCal() {
+        micCalReference = []
+        micCalTest = []
+    }
+
     func refreshMics() { mics = AudioIO.availableMics() }
 
     /// Mikrofonen som brukes ved neste måling.
@@ -220,7 +297,8 @@ final class Store: ObservableObject {
         if session.historyID == nil { session.historyID = id }
         let p = session.profile
         var summary = String(format: "Avvik %.1f → %.1f dB", res.rmsBefore, res.rmsAfter)
-        let v: Double? = verified.map { rmsToTarget($0) }
+        if targetChoice != .preset(.standard) { summary += " · målkurve \(targetName)" }
+        let v: Double? = verificationIsStale ? nil : verified.map { rmsToTarget($0) }
         if let v { summary += String(format: " · målt etterpå %.1f dB", v) }
         let firstDate: Date = history.first(where: { $0.id == id })?.date ?? Date()
         let offset: Double = res.levelOffset
@@ -231,7 +309,10 @@ final class Store: ObservableObject {
             profileKey: p.key, profileTitle: p.title, summary: summary,
             positions: session.positions.count, rmsBefore: res.rmsBefore, rmsAfter: res.rmsAfter, rmsVerified: v,
             bandNames: names, values: res.values,
-            measured: m, expected: expected, target: target)
+            measured: m, expected: expected, target: target,
+            verified: verificationIsStale ? nil : verified,
+            verifiedValues: verificationIsStale ? nil : session.verificationValues,
+            targetName: targetName)
         upsert(entry)
     }
 
@@ -284,7 +365,60 @@ final class Store: ObservableObject {
 
     // MARK: resultat
 
-    var target: [Double] { Target.db(bassBoost: session.bassBoost, tiltPerOct: session.tilt) }
+    var target: [Double] {
+        if session.useCustomTarget == true, let pts = session.customTarget, pts.count >= 2 {
+            return Target.db(points: pts)
+        }
+        return Target.db(bassBoost: session.bassBoost, tiltPerOct: session.tilt)
+    }
+
+    /// Valgt målkurve: en ferdig kurve, justert bassløft/diskantfall, eller en egen kurve.
+    enum TargetChoice: Hashable { case preset(TargetPreset), adjusted, custom }
+
+    var targetChoice: TargetChoice {
+        if session.useCustomTarget == true { return .custom }
+        for p in TargetPreset.allCases {
+            let v = p.values(for: session.profile)
+            if v.bass == session.bassBoost && v.tilt == session.tilt { return .preset(p) }
+        }
+        return .adjusted
+    }
+
+    var targetName: String {
+        switch targetChoice {
+        case .preset(let p): return p.title
+        case .adjusted: return "Justert (bass \(CQ.db(session.bassBoost)), diskantfall \(CQ.db(session.tilt)))"
+        case .custom: return "Egen"
+        }
+    }
+
+    func chooseTarget(_ c: TargetChoice) {
+        switch c {
+        case .preset(let p):
+            let v = p.values(for: session.profile)
+            session.bassBoost = v.bass
+            session.tilt = v.tilt
+            session.useCustomTarget = false
+        case .adjusted:
+            session.useCustomTarget = false
+        case .custom:
+            // Første gang: start fra kurven som gjelder nå, så den kan justeres punkt for punkt.
+            if (session.customTarget?.count ?? 0) < 2 { session.customTarget = Target.points(from: target) }
+            session.useCustomTarget = true
+        }
+    }
+
+    /// Leser en målkurve fra fil (linjer «frekvens dB», f.eks. en REW-målkurve).
+    func importTarget(_ url: URL) {
+        let ok = url.startAccessingSecurityScopedResource()
+        defer { if ok { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let pts = Curve.parse(try String(contentsOf: url, encoding: .utf8))
+            guard pts.count >= 2 else { message = "Fant ikke minst to linjer «frekvens dB» i fila."; return }
+            session.customTarget = pts.sorted { $0.hz < $1.hz }
+            session.useCustomTarget = true
+        } catch { message = error.localizedDescription }
+    }
 
     var measured: [Double]? {
         session.positions.isEmpty ? nil : Analysis.smooth(Analysis.powerAverage(session.positions), fraction: 3)
@@ -292,6 +426,24 @@ final class Store: ObservableObject {
 
     var verified: [Double]? {
         session.verification.isEmpty ? nil : Analysis.smooth(Analysis.powerAverage(session.verification), fraction: 3)
+    }
+
+    /// Anbefalingen er endret (ny målkurve, nye målinger) etter at «etter» ble målt.
+    var verificationIsStale: Bool {
+        guard !session.verification.isEmpty, let used = session.verificationValues else { return false }
+        return used != result?.values
+    }
+
+    /// Før/etter per oktav (avvik fra målkurven, nivå fjernet). nil før «etter» er målt.
+    var beforeAfterOctaves: [(hz: Double, before: Double, after: Double)]? {
+        guard let m = measured, let v = verified else { return nil }
+        let lo = session.profile.fitLo
+        let b = Compare.octaves(m, target: target, lo: lo), a = Compare.octaves(v, target: target, lo: lo)
+        var rows: [(hz: Double, before: Double, after: Double)] = []
+        for (i, hz) in Compare.octaveCenters.enumerated() {
+            if let x = b[i], let y = a[i] { rows.append((hz, x, y)) }
+        }
+        return rows
     }
 
     var result: FitResult? {
@@ -348,10 +500,6 @@ final class Store: ObservableObject {
 
     /// RMS-avvik fra målkurven etter fjerning av nivå.
     func rmsToTarget(_ m: [Double]) -> Double {
-        let lo = session.profile.fitLo
-        let idx = EQConst.freqs.indices.filter { EQConst.freqs[$0] >= lo && EQConst.freqs[$0] <= EQConst.fitHi }
-        let r = idx.map { m[$0] - target[$0] }
-        let mu = r.reduce(0.0, +) / Double(r.count)
-        return sqrt(r.reduce(0.0) { $0 + ($1 - mu) * ($1 - mu) } / Double(r.count))
+        Compare.rms(m, target: target, lo: session.profile.fitLo)
     }
 }

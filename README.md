@@ -24,12 +24,12 @@ i hovedsak en egen profil pluss plasseringsverktøyene.
 | Sti | Hva |
 |---|---|
 | `python/eqcore.py` | **Felles kjerne:** målesignal, dekonvolusjon, kalibrering, glatting, båndlæring, tilpasning. |
-| `python/careq.py` | **CarEQ** (CLI): bilprofiler + `sweep`, `fit`, `balance`. |
+| `python/careq.py` | **CarEQ** (CLI): bilprofiler + `sweep`, `fit`, `balance`, `mikkal`. |
 | `python/roomeq.py` | **RoomEQ** (CLI): stueprofil + `compare`, `room`, `scan` i tillegg. |
 | `python/roomscan.py` | Analyse av romskanning (JSON fra appen). Brukes av `roomeq.py scan`. |
 | `python/test_*.py` | Simuleringstester: bil (`test_sim`), stue (`test_room`), romskanning (`test_roomscan`). Enhetstester for kjernen (`test_fit`) og sjekk av paritetsfasiten (`test_paritet`). |
 | `python/paritet.py` | Lager fasiten Swift sammenlignes mot (`swift/EQKit/Tests/EQCoreTests/Fixtures/paritet.json`). |
-| `swift/EQKit/Tests` | Swift-tester: kjernen (`CoreTests`), samme svar som Python (`ParityTests`) og område per bånd (`FitLimitsTests`). Kjøres med `swift test` i CI. |
+| `swift/EQKit/Tests` | Swift-tester: kjernen (`CoreTests`, også før/etter, målkurver og mikrofonkalibrering), samme svar som Python (`ParityTests`) og område per bånd (`FitLimitsTests`). Kjøres med `swift test` i CI. |
 | `swift/EQKit` | Swift-pakke for appen: `EQCore` (kjerne + bilprofiler) og `RoomEQ` (stue). Kun Foundation. Kommandolinjeverktøyene er i Python. |
 | `ios/` | SwiftUI-app for iPhone/iPad. Bilene først; stua under «Eksperimentelt». |
 | `tools/` | Opptaksskript (Linux), sikkerhetssjekk, generering av Swift Playgrounds-versjon. |
@@ -48,7 +48,22 @@ python3 python/careq.py sweep right.wav --channel right
 python3 python/careq.py fit --car tesla-premium --cal 90deg.txt \
     --reference ref.wav --band sub.wav bass.wav lavmid.wav mid.wav hoymid.wav diskant.wav \
     --positions pos1.wav pos2.wav pos3.wav pos4.wav pos5.wav --plot resultat.png
+# Før/etter: ta opp på nytt med de anbefalte verdiene innstilt, og legg til --after
+python3 python/careq.py fit ... --after etter1.wav etter2.wav etter3.wav --plot for_etter.png
+# Målkurve: standard (profilens), flat, litt-bass, eller en fil med «frekvens dB» per linje (f.eks. fra REW)
+python3 python/careq.py fit ... --target flat
+python3 python/careq.py fit ... --target min_kurve.txt
 ```
+Telefonens egen mikrofon kan kalibreres mot UMIK-1: ta opp sweepen med UMIK-1 og med telefonen på samme
+plass og med samme volum, og lag en kalibreringsfil for telefonen:
+```bash
+python3 python/careq.py mikkal --ref umik1.wav umik2.wav --cal 90deg.txt --test tlf1.wav tlf2.wav --out tlf_kal.txt
+python3 python/careq.py fit ... --cal tlf_kal.txt     # opptak tatt med telefonen
+```
+Kalibreringsfila er personlig måledata – ikke legg den i repoet.
+
+`--bass` og `--tilt` justerer en ferdig målkurve (f.eks. `--target flat --bass 2`), men kan ikke brukes
+sammen med en egen kurve fra fil.
 Opptaket kan startes når som helst før sporet; verktøyet finner sweepen selv.
 Bruk UMIK-1-kalibreringsfilen for **90°** når mikrofonen peker mot taket.
 
@@ -60,7 +75,9 @@ Bruk UMIK-1-kalibreringsfilen for **90°** når mikrofonen peker mot taket.
 3. **Lær EQ-en:** mikrofonen fast ved nakkestøtten. Mål referanse (alt 0), deretter ett bånd om gangen på
    sin maks (Tesla: SUB +6, de andre +8).
 4. **Posisjoner:** 5–8 målinger med flat EQ, mikrofonen spredt ca. ±15 cm rundt hodet, pekende mot taket.
-5. Still inn de anbefalte verdiene og mål 3 ganger til for å verifisere.
+5. **Før/etter:** still inn de anbefalte verdiene og mål 3 ganger til på de samme plassene, uten å endre
+   volumet. Appen og `fit --after` viser kurven før (flat EQ), forventet og målt etter oppå hverandre,
+   avviket fra målkurven før og etter, og avviket per oktav (63 Hz–8 kHz, + = for sterkt).
 6. (Valgfritt) balanse: venstre/høyre-sweep, juster til forskjellen er under 1 dB.
 
 **Glidebryterområder.** Hvert bånd kan ha sitt eget område. Tesla (sjekket i bilen): 6 bånd – SUB, BASS,
@@ -74,19 +91,31 @@ oppgi med `--range` (samme område for alle bånd) eller per bånd i appen.
 Mørkt «Cockpit»-tema med tre faner:
 
 - **Måling:** bilen sett ovenfra med målepunktene rundt hodet, stegene og en stor måleknapp. Herfra åpnes
-  **Anbefalt EQ** (kurve, glidebryterne slik de skal stå i bilen, bassløft/diskantfall og verifisering)
+  **Anbefalt EQ** (kurve, glidebryterne slik de skal stå i bilen, valg av målkurve og før/etter)
   og balansemålingen. Glidebryterområder, kalibreringsfil, avspilling, eksport og eksperimentelt ligger
   under innstillingsknappen øverst til høyre.
 - **Mikrofon:** velges øverst i Måling-fanen. «Automatisk» bruker UMIK-1 (USB) når den er tilkoblet og
   ellers telefonens egen mikrofon; en annen kan velges manuelt. Kalibreringsfila brukes bare med
-  USB-mikrofonen. Telefonens egen mikrofon er ikke kalibrert og gir grovere svar.
+  USB-mikrofonen.
+- **Kalibrer telefonens mikrofon** (Innstillinger): mål 2–3 ganger med UMIK-1 på et fast sted, legg
+  telefonens bunnmikrofon på samme sted og mål like mange ganger med den (samme volum). Forskjellen
+  (glattet 1/6 oktav, 0 dB i snitt ved 200 Hz–2 kHz, begrenset til ±15 dB) lagres på telefonen og trekkes fra
+  alle senere målinger med telefonens egen mikrofon. Uten kalibrering gir telefonen grovere svar, særlig i
+  bass og diskant. Kalibreringen kan slettes og tas på nytt.
 - **Nivåsjekk** (bølgeknappen ved mikrofonvelgeren): spiller sweepen i loop og viser nivået fra mikrofonen,
   så volumet kan stilles før måling. Grønt felt (−30 til −6 dBFS) er målet; under −50 dBFS er for svakt og
   nær 0 dBFS er overstyrt – de samme grensene som målingen sjekker.
 - **Avbryt:** en sweep som pågår kan avbrytes; ingenting lagres fra den.
+- **Målkurve** (i Anbefalt EQ): Standard (profilens bassløft og diskantfall), Flat, Litt bass (+3 dB,
+  −0,5 dB/okt) eller Egen. Bassløft og diskantfall kan justeres fritt («Justert»). En egen kurve tegnes
+  punkt for punkt (frekvens og dB, flat utenfor endepunktene) eller importeres fra en tekstfil med
+  «frekvens dB» per linje, som en REW-målkurve. Valget lagres per bil og står i historikken.
+- **Før og etter** (i Anbefalt EQ): mål 3 ganger med de anbefalte verdiene innstilt. Kurvene før, forventet
+  og målt etter vises oppå hverandre, med avviket per oktav. Endres anbefalingen etterpå (ny målkurve eller
+  nye målinger), varsler appen om at etter-målingene gjelder de gamle verdiene, og neste måling starter på nytt.
 - **Lær bilens EQ:** referanse og ett bånd om gangen med mikrofonen i ro, med formen på hvert bånd.
   «Nullstill og lær på nytt» sletter referansen og båndmålingene (posisjonene rundt hodet beholdes).
-- **Historikk:** tidligere måleøkter (avvik før/etter, anbefalte verdier og kurven), «lær EQ-en» og
+- **Historikk:** tidligere måleøkter (avvik før/etter, anbefalte verdier og kurvene, også målt etter), «lær EQ-en» og
   romskanninger, med utviklingen i avvik over tid. Lagres lokalt i `historikk.json` i appens Dokumenter;
   sveip for å slette en oppføring.
 

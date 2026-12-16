@@ -229,10 +229,16 @@ struct MicPicker: View {
                 .accessibilityLabel("Sjekk nivået")
             }
             if store.activeMic?.isBuiltIn == true {
-                Text("Telefonens egen mikrofon er ikke kalibrert, så svaret blir grovere. Koble til UMIK-1 for sikrest resultat.")
-                    .font(.caption).foregroundStyle(CQ.warning)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 4)
+                if store.phoneCalibration != nil {
+                    Text("Telefonens mikrofon er kalibrert mot UMIK-1.")
+                        .font(.caption).foregroundStyle(CQ.muted)
+                        .padding(.horizontal, 4)
+                } else {
+                    Text("Telefonens egen mikrofon er ikke kalibrert, så svaret blir grovere. Koble til UMIK-1, eller kalibrer telefonen mot den under Innstillinger.")
+                        .font(.caption).foregroundStyle(CQ.warning)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 4)
+                }
             }
         }
         .sheet(isPresented: $showLevel) { LevelCheckView(store: store) }

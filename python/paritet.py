@@ -38,6 +38,17 @@ KALIBRERING = "\n".join([
 ]) + "\n"
 
 
+# Egen målkurve (REW-format) med kommentar, komma og usortert rekkefølge.
+EGEN_MAALKURVE = "\n".join([
+    "* Syntetisk målkurve",
+    "20 8",
+    "1000, 0",
+    "100 6",
+    "10000 -4.5",
+    "15000 -6",
+]) + "\n"
+
+
 def syntetisk_kurve(seed: int) -> np.ndarray:
     """Glatt, deterministisk kurve i dB på FREQS (ingen tilfeldighet)."""
     lf = np.log2(C.FREQS / 20)
@@ -88,6 +99,30 @@ def fit_tilfeller():
     return ut
 
 
+def for_etter_tilfeller():
+    """Før/etter mot målkurven (rms_to_target og octave_deviation), også med oktaver utenfor området."""
+    ut = []
+    for bass, tilt, lo, seed in [(6, 1, C.FIT_LO, 6), (3, 0.8, 45.0, 7), (0, 0, 200.0, 8)]:
+        tgt = C.target_db(bass, tilt)
+        for_ = tgt + syntetisk_kurve(seed) + 4.0
+        etter = tgt + 0.3 * syntetisk_kurve(seed + 1) - 2.0
+        ut.append({"bass": bass, "tilt": tilt, "lo": lo, "foer": for_, "etter": etter,
+                   "rms_foer": C.rms_to_target(for_, tgt, lo), "rms_etter": C.rms_to_target(etter, tgt, lo),
+                   "oktaver_foer": C.octave_deviation(for_, tgt, lo),
+                   "oktaver_etter": C.octave_deviation(etter, tgt, lo)})
+    return ut
+
+
+def mikkal_tilfelle():
+    """Egen mikrofonkalibrering: to referanser (kalibrert) og to testmålinger, pluss tekstfila."""
+    lf = np.log2(C.FREQS / 20)
+    ref = [syntetisk_kurve(10), syntetisk_kurve(10) + 0.5 * np.sin(lf * 9)]
+    tlf = -12 * np.exp(-lf) + 3 * np.exp(-((np.log2(C.FREQS / 7000)) ** 2) / 0.3) - 80 * np.maximum(0, lf - 9.6)
+    test = [ref[0] + tlf - 18, ref[1] + tlf - 18.5]
+    db = C.derive_mic_calibration(ref, test)
+    return {"referanse": ref, "test": test, "db": db, "tekst": C.format_calibration(db)}
+
+
 def bygg() -> dict:
     sweep = C.make_sweep()
     idx = [0, 1, 1000, 2399, 2400, 100000, 200000, sweep.size - 481, sweep.size - 1]
@@ -124,6 +159,10 @@ def bygg() -> dict:
         "kalibrering": {"tekst": KALIBRERING, "db": cal},
         "respons": opptak,
         "tilpasning": fit_tilfeller(),
+        "for_etter": for_etter_tilfeller(),
+        "mikrofonkalibrering": mikkal_tilfelle(),
+        "egen_maalkurve": {"tekst": EGEN_MAALKURVE, "db": C.curve_on_grid(C.parse_curve(EGEN_MAALKURVE))},
+        "ferdige_maalkurver": {k: list(v) for k, v in C.TARGET_PRESETS.items() if v is not None},
     }
 
 
@@ -132,6 +171,8 @@ def bygg() -> dict:
 # sjekk_sensitivt.py kan forveksle med VIN eller telefonnummer.
 
 def _tall(x) -> str:
+    if x is None:
+        return "null"
     if isinstance(x, (bool, np.bool_)):
         return "true" if x else "false"
     if isinstance(x, (int, np.integer)):

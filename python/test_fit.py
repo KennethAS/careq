@@ -161,6 +161,123 @@ def test_fit_deterministic():
     assert a["steps"] == b["steps"] and a["rms_after_db"] == b["rms_after_db"]
 
 
+# ---------------------------------------------------------------- før/etter
+
+def test_rms_to_target_ignores_level():
+    tgt = C.target_db(6, 1)
+    assert C.rms_to_target(tgt + 7.5, tgt) < 1e-12
+    bump = tgt + 3 * np.exp(-((np.log2(C.FREQS / 1000)) ** 2) / 0.1)
+    assert abs(C.rms_to_target(bump + 4, tgt) - C.rms_to_target(bump, tgt)) < 1e-12
+    # Samme mål som tilpasningen bruker for «før»
+    r = fit(TESLA, bump, tgt)
+    assert abs(r["rms_before_db"] - C.rms_to_target(bump, tgt)) < 1e-9
+
+
+def test_octave_deviation():
+    tgt = C.target_db(6, 1)
+    # +6 dB i oktaven rundt 1 kHz (resten flatt): oktav 1 kHz positiv, de andre negative (nivå fjernet)
+    m = tgt + np.where((C.FREQS >= 1000 / np.sqrt(2)) & (C.FREQS < 1000 * np.sqrt(2)), 6.0, 0.0)
+    o = C.octave_deviation(m, tgt)
+    i = C.OCTAVE_CENTERS.index(1000.0)
+    assert o[i] > 4 and all(v < 0 for k, v in enumerate(o) if k != i), o
+    # Oktaver utenfor tilpasningsområdet er None
+    assert C.octave_deviation(m, tgt, lo=200)[0] is None
+
+
+def test_before_after():
+    tgt = C.target_db(6, 1)
+    before = tgt + 0.4 * np.sin(np.log2(C.FREQS) * 3)
+    after = tgt + 0.1 * np.sin(np.log2(C.FREQS) * 3)
+    ba = C.before_after(before, after, tgt)
+    assert ba["rms_after_db"] < ba["rms_before_db"]
+    assert len(ba["octave_before_db"]) == len(ba["octaves_hz"]) == len(ba["octave_after_db"])
+
+
+# ---------------------------------------------------------------- målkurver
+
+def test_target_presets():
+    t, name = C.resolve_target(TESLA, "flat")
+    assert np.max(np.abs(t)) < 1e-12 and name.startswith("flat")
+    t, _ = C.resolve_target(TESLA, None)
+    assert np.allclose(t, C.target_db(TESLA.bass_default, TESLA.tilt_default))
+    t, _ = C.resolve_target(TESLA, "litt-bass")
+    assert np.allclose(t, C.target_db(3, 0.5))
+    # --bass/--tilt overstyrer den ferdige kurven
+    t, _ = C.resolve_target(TESLA, "flat", bass=4)
+    assert np.allclose(t, C.target_db(4, 0))
+
+
+def test_custom_target_file():
+    text = "* REW-målkurve\nFreq dB\n20 8\n100 6\n1000 0, kommentar\n10000 -4\n15000 -6\n"
+    with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as fh:
+        fh.write(text)
+    try:
+        t, name = C.resolve_target(TESLA, fh.name)
+        assert "egen" in name
+        assert abs(t[at(100)] - 6) < 0.05 and abs(t[at(1000)]) < 0.05 and abs(t[at(10000)] + 4) < 0.05
+        assert abs(t[0] - 8) < 1e-6 and abs(t[-1] + 6) < 1e-6
+        # Midt mellom 1 og 10 kHz i log-frekvens: halvveis mellom 0 og −4
+        assert abs(t[at(1000 * 10 ** 0.5)] + 2) < 0.05
+        try:
+            C.resolve_target(TESLA, fh.name, bass=3)
+            raise AssertionError("--bass med fil skal feile")
+        except ValueError:
+            pass
+    finally:
+        os.unlink(fh.name)
+    # Én linje er for lite; utenfor endepunktene er kurven flat
+    assert C.parse_curve("1000 3\n") == [(1000.0, 3.0)]
+    flat_ends = C.curve_on_grid([(200, 2), (2000, -2)])
+    assert flat_ends[0] == 2 and flat_ends[-1] == -2
+
+
+def test_fit_follows_target():
+    # Måling som er lik målkurven «litt-bass»: med den målkurven står alt på 0, med flat gir den bass ned
+    tgt_lb, _ = C.resolve_target(TESLA, "litt-bass")
+    r_lb = fit(TESLA, tgt_lb.copy(), tgt_lb)
+    assert all(v == 0 for v in r_lb["values"]), r_lb["values"]
+    r_flat = fit(TESLA, tgt_lb.copy(), C.target_db(0, 0))
+    assert r_flat["values"][0] + r_flat["values"][1] < 0, r_flat["values"]
+
+
+# ---------------------------------------------------------------- mikrofonkalibrering
+
+def test_mic_calibration_recovers_difference():
+    lf = np.log2(C.FREQS / 20)
+    room = 3 * np.sin(lf * 1.7) + 0.5 * lf               # samme rom/plass for begge mikrofonene
+    phone = -8 * np.exp(-lf) + 2.0 * np.exp(-((np.log2(C.FREQS / 6000)) ** 2) / 0.3)  # bass ruller av, topp ved 6 kHz
+    refs = [room + 1.0, room + 1.2]                      # UMIK-1, kalibrering trukket fra
+    tests = [room + phone - 20.0, room + phone - 20.3]   # telefonen er mye mindre følsom (nivå)
+    cal = C.derive_mic_calibration(refs, tests)
+    sel = (C.FREQS >= 100) & (C.FREQS <= 16000)
+    want = phone - np.mean(phone[(C.FREQS >= 200) & (C.FREQS <= 2000)])
+    assert np.max(np.abs(cal - want)[sel]) < 0.35, np.max(np.abs(cal - want)[sel])
+    # Etter kalibrering er telefonmålingen lik UMIK-målingen (bortsett fra nivå)
+    fixed = tests[0] - cal
+    d = (fixed - refs[0])[sel]
+    assert np.std(d) < 0.15
+    # Begrenset til ±15 dB
+    assert np.max(np.abs(C.derive_mic_calibration([room], [room - 40 * np.exp(-lf * 0.5)]))) <= 15 + 1e-12
+
+
+def test_mic_calibration_file_roundtrip():
+    lf = np.log2(C.FREQS / 20)
+    cal = np.clip(-6 * np.exp(-lf) + 1.5 * np.sin(lf), -15, 15)
+    text = C.format_calibration(cal)
+    with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as fh:
+        fh.write(text)
+    try:
+        back = C.load_calibration(fh.name)
+    finally:
+        os.unlink(fh.name)
+    assert np.max(np.abs(back - cal)) < 0.1, np.max(np.abs(back - cal))
+    try:
+        C.derive_mic_calibration([], [cal])
+        raise AssertionError("tom liste skal feile")
+    except ValueError:
+        pass
+
+
 def main():
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]
     with warnings.catch_warnings():

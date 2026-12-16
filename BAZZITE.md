@@ -79,8 +79,31 @@ Profilen kjenner områdene: SUB −5,5…+6 (under −5,5 er «Demp», som aldri
 trinn 0,5. Hvert bånd måles på sin egen maks. Står et bånd på noe annet enn maks under båndmålingen,
 oppgi verdien slik: `tesla_sub.wav@4`.
 
+**Før/etter:** still inn verdiene som ble anbefalt, ta opp 3 posisjoner til (samme volum) og kjør `fit`
+på nytt med `--after`. Da skrives avviket før og etter (målt og forventet) og en tabell per oktav, og
+`--plot` tegner begge kurvene oppå hverandre:
+
+```bash
+tools/opptak.sh tesla_etter1         # anbefalt EQ innstilt, samme plasser som posisjonene
+...
+distrobox enter careq -- python3 python/careq.py fit --car tesla-premium --cal 90deg.txt \
+    --reference opptak/tesla_ref.wav --band ... --positions opptak/tesla_pos*.wav \
+    --after opptak/tesla_etter*.wav --plot tesla_for_etter.png
+```
+
 `--range MIN MAKS TRINN` setter samme område for alle bånd (overstyrer områdene i profilen). Bruk det for
 e-Golf når du har sjekket bilen, f.eks. `--range -9 9 1`.
+
+## Kalibrer telefonens mikrofon mot UMIK-1
+
+For å kunne måle bare med telefonen senere: spill sweepen, ta opp med UMIK-1 på et fast sted og deretter
+med telefonen (appens «Eksport» gir WAV-filene) med bunnmikrofonen på samme sted og samme volum.
+
+```bash
+distrobox enter careq -- python3 python/careq.py mikkal --cal 90deg.txt \
+    --ref opptak/kal_umik1.wav opptak/kal_umik2.wav --test tlf_1.wav tlf_2.wav --out tlf_kal.txt
+```
+Bruk `--cal tlf_kal.txt` for opptak tatt med telefonen. Ikke legg kalibreringsfila i repoet.
 
 ## Stua – RoomEQ (eksperimentelt, Powernode 2)
 

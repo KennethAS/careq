@@ -8,6 +8,8 @@ struct ResponseChart: View {
     let target: [Double]
     let curves: [(String, [Double], Color)]
     var height: CGFloat = 200
+    /// false: målkurven tegnes ikke (kurvene legges likevel på dens nivå).
+    var showTarget: Bool = true
 
     private struct Pt: Identifiable {
         let id: Int
@@ -35,7 +37,7 @@ struct ResponseChart: View {
                 n += 1
             }
         }
-        if target.count == F.count {
+        if showTarget && target.count == F.count {
             for i in stride(from: 0, to: F.count, by: 2) {
                 pts.append(Pt(id: n, series: "Mål", f: F[i], db: target[i], width: 1.8, dashed: true))
                 n += 1
@@ -53,8 +55,8 @@ struct ResponseChart: View {
 
     private var chart: some View {
         let pts = points
-        let names: [String] = curves.map { $0.0 } + ["Mål"]
-        let colors: [Color] = curves.map { $0.2 } + [CQ.amber]
+        let names: [String] = curves.map { $0.0 } + (showTarget ? ["Mål"] : [])
+        let colors: [Color] = curves.map { $0.2 } + (showTarget ? [CQ.amber] : [])
         return Chart(pts) { p in
             LineMark(x: .value("Hz", p.f), y: .value("dB", p.db))
                 .foregroundStyle(by: .value("Kurve", p.series))
@@ -90,7 +92,7 @@ struct ResponseChart: View {
             ForEach(Array(curves.enumerated()), id: \.offset) { i, c in
                 legendItem(c.0, c.2, thick: i == curves.count - 1)
             }
-            legendItem("Mål", CQ.amber, thick: false)
+            if showTarget { legendItem("Mål", CQ.amber, thick: false) }
         }
         .font(.caption)
         .foregroundStyle(Color(cqHex: 0xA9B6C4))

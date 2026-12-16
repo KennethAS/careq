@@ -20,6 +20,10 @@ final class ParityTests: XCTestCase {
             var profil: String; var bass: Double; var tilt: Double; var lo: Double; var maalt: [Double]
             var trinn: [Int]; var verdier: [Double]; var rms_for: Double; var rms_etter: Double; var nivaa: Double
         }
+        struct BeforeAfterFx: Decodable {
+            var bass: Double; var tilt: Double; var lo: Double; var foer: [Double]; var etter: [Double]
+            var rms_foer: Double; var rms_etter: Double; var oktaver_foer: [Double?]; var oktaver_etter: [Double?]
+        }
         var freqs: Freqs
         var sweep: SweepFx
         var biquad: [BiquadFx]
@@ -30,6 +34,11 @@ final class ParityTests: XCTestCase {
         var kalibrering: CalFx
         var respons: [ResponseFx]
         var tilpasning: [FitFx]
+        var for_etter: [BeforeAfterFx]
+        struct MicCalFx: Decodable { var referanse: [[Double]]; var test: [[Double]]; var db: [Double]; var tekst: String }
+        var mikrofonkalibrering: MicCalFx
+        var egen_maalkurve: CalFx
+        var ferdige_maalkurver: [String: [Double]]
     }
 
     static let fx: Fixture = {
@@ -120,5 +129,45 @@ final class ParityTests: XCTestCase {
             XCTAssertEqual(res.rmsAfter, c.rms_etter, accuracy: 1e-6, "tilfelle \(n)")
             XCTAssertEqual(res.levelOffset, c.nivaa, accuracy: 1e-6, "tilfelle \(n)")
         }
+    }
+
+    func testBeforeAfter() {
+        for (n, c) in Self.fx.for_etter.enumerated() {
+            let t = Target.db(bassBoost: c.bass, tiltPerOct: c.tilt)
+            XCTAssertEqual(Compare.rms(c.foer, target: t, lo: c.lo), c.rms_foer, accuracy: 1e-7, "før \(n)")
+            XCTAssertEqual(Compare.rms(c.etter, target: t, lo: c.lo), c.rms_etter, accuracy: 1e-7, "etter \(n)")
+            for (got, want) in [(Compare.octaves(c.foer, target: t, lo: c.lo), c.oktaver_foer),
+                                (Compare.octaves(c.etter, target: t, lo: c.lo), c.oktaver_etter)] {
+                XCTAssertEqual(got.count, want.count, "tilfelle \(n)")
+                for (g, w) in zip(got, want) {
+                    XCTAssertEqual(g == nil, w == nil, "tilfelle \(n): oktav utenfor området")
+                    if let g, let w { XCTAssertEqual(g, w, accuracy: 1e-7, "tilfelle \(n)") }
+                }
+            }
+        }
+    }
+
+    func testCustomTarget() {
+        let c = Self.fx.egen_maalkurve
+        assertClose(Target.db(points: Curve.parse(c.tekst)), c.db, tol: 1e-7, "egen målkurve")
+    }
+
+    func testTargetPresets() {
+        let p = EQProfile.cars[0]
+        for preset in TargetPreset.allCases where preset != .standard {
+            let want = Self.fx.ferdige_maalkurver[preset.rawValue]!
+            let got = preset.values(for: p)
+            XCTAssertEqual([got.bass, got.tilt], want, preset.rawValue)
+        }
+        XCTAssertEqual(Set(Self.fx.ferdige_maalkurver.keys).union(["standard"]),
+                       Set(TargetPreset.allCases.map(\.rawValue)))
+    }
+
+    func testMicCalibration() throws {
+        let c = Self.fx.mikrofonkalibrering
+        let got = try XCTUnwrap(MicCalibration.derive(reference: c.referanse, test: c.test))
+        assertClose(got, c.db, tol: 1e-7, "mikrofonkalibrering")
+        XCTAssertTrue(got.contains { $0 == MicCalibration.limit || $0 == -MicCalibration.limit }, "grensen er med i fasiten")
+        XCTAssertEqual(Calibration.format(got), c.tekst)
     }
 }
